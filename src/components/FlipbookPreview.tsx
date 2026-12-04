@@ -87,6 +87,14 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
   const autoPlayTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastFlipTimeRef = useRef<number>(0);
 
+  // Mobile Portrait Native Corner-Curl Turn-Back Controller (Reverse-Next StPageFlip geometry)
+  const backCurlCtrlRef = useRef<{
+    triggerFlipPrev: (corner?: 'top' | 'bottom') => void;
+    cancel: () => void;
+  } | null>(null);
+  const isMobileLayoutRef = useRef<boolean>(dims.isMobileLayout);
+  isMobileLayoutRef.current = dims.isMobileLayout;
+
   // Dynamic page list:
   // On desktop: ensures Back Cover is always on the last even spread index (solo left page when closed)
   // On mobile: uses original pages directly for 1-to-1 single-page portrait navigation
@@ -139,8 +147,15 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     pf.flipNext('bottom');
   }, [totalPages, triggerAudio, isAutoPlaying]);
 
+  const dimsRef = useRef(dims);
+  dimsRef.current = dims;
+
   // Turn backward action
   const flipPrev = useCallback(() => {
+    if (isMobileLayoutRef.current && backCurlCtrlRef.current) {
+      backCurlCtrlRef.current.triggerFlipPrev('bottom');
+      return;
+    }
     const pf = pageFlipRef.current;
     if (!pf) return;
     const now = Date.now();
@@ -159,6 +174,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       if (!pf) return;
       const clamped = Math.max(0, Math.min(totalPages - 1, targetPageIdx));
       if (clamped !== currentPageIndexRef.current) {
+        backCurlCtrlRef.current?.cancel();
         lastFlipTimeRef.current = Date.now();
         triggerAudio();
         pf.turnToPage(clamped);
@@ -297,7 +313,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
 
       let pageW: number, pageH: number;
       if (isMobile) {
-        const hPad = activeFullscreen ? 12 : 28;
+        const hPad = activeFullscreen ? 18 : 44;
         const vPad = activeFullscreen ? 44 : 84;
         const maxAvailW = Math.min(vw - hPad, activeFullscreen ? 820 : 600);
         const maxAvailH = vh - vPad;
@@ -435,41 +451,487 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     const fc = pf.getFlipController() as any;
     const ui = pf.getUI() as any;
 
-    // Ensure quick mobile touch taps (< 250ms) also trigger page flip
-    if (ui && ui.distElement && ui.onTouchEnd) {
-      ui.distElement.removeEventListener('touchend', ui.onTouchEnd);
-      window.removeEventListener('touchend', ui.onTouchEnd);
-      ui.onTouchEnd = function (t: TouchEvent) {
-        if (t.changedTouches.length > 0) {
-          const e = t.changedTouches[0];
-          const i = ui.getMousePos(e.clientX, e.clientY);
-          let s = false;
-          if (ui.touchPoint !== null) {
-            const dx = i.x - ui.touchPoint.point.x;
-            const dy = Math.abs(i.y - ui.touchPoint.point.y);
-            if (
-              Math.abs(dx) > ui.swipeDistance &&
-              dy < 2 * ui.swipeDistance &&
-              Date.now() - ui.touchPoint.time < ui.swipeTimeout
-            ) {
-              const corner =
-                ui.touchPoint.point.y < ui.app.getRender().getRect().height / 2
-                  ? 'top'
-                  : 'bottom';
-              if (dx > 0) {
-                ui.app.flipPrev(corner);
-              } else {
-                ui.app.flipNext(corner);
-              }
-              s = true;
-            } else if (!ui.app.isUserTouch) {
-              ui.app.startUserTouch(ui.touchPoint.point);
-            }
-            ui.touchPoint = null;
+    // Capture StPageFlip's internal PageFlipCalculator constructor for native reverse-next Back curls
+    let CalcCtor: any = null;
+    if (dims.isMobileLayout && render && pageCollection && fc && pageCollection.getPageCount() >= 2) {
+      try {
+        pageCollection.show(0);
+        fc.start({ x: dims.pageW - 10, y: dims.pageH - 2 });
+        CalcCtor = fc.calc?.constructor || null;
+        fc.reset();
+        render.setBottomPage(null);
+        render.setFlippingPage(null);
+        render.clearShadow();
+        pageCollection.show(safeStartPage);
+      } catch {
+        // fallback handled cleanly
+      }
+    }
+
+    const backCurl = {
+      rafId: null as number | null,
+      active: false,
+      targetIdx: 0,
+      corner: 'bottom' as 'top' | 'bottom',
+      prog: 0,
+      calc: null as any,
+      prevPage: null as any,
+      currPage: null as any,
+      tempFlap: null as any,
+    };
+
+    const stopBackCurlCleanup = (restoreIdx?: number) => {
+      if (backCurl.rafId !== null) {
+        cancelAnimationFrame(backCurl.rafId);
+        backCurl.rafId = null;
+      }
+      if (backCurl.active && render && fc) {
+        render.setBottomPage(null);
+        render.setFlippingPage(null);
+        render.clearShadow();
+        fc.reset();
+        fc.setState('read');
+        if (typeof restoreIdx === 'number') {
+          try {
+            pf.turnToPage(restoreIdx);
+          } catch {
+            // ignore
           }
-          ui.app.userStop(i, s);
+          render.drawFrame?.();
+        }
+      }
+      backCurl.active = false;
+      backCurl.calc = null;
+      backCurl.prevPage = null;
+      backCurl.currPage = null;
+      backCurl.tempFlap = null;
+    };
+
+    const startBackCurl = (
+      targetIdx: number,
+      corner: 'top' | 'bottom',
+      isDrag: boolean
+    ): boolean => {
+      if (!render || !pageCollection || !fc || !CalcCtor) return false;
+      const cur = currentPageIndexRef.current;
+      if (targetIdx < 0 || cur <= 0 || targetIdx >= cur) return false;
+
+      if (fc.getCalculation?.()) {
+        render.finishAnimation?.();
+        fc.reset?.();
+      }
+      stopBackCurlCleanup();
+
+      const b = render.getRect();
+      const pw = b.pageWidth;
+      const ph = b.height;
+      const prevPage = pageCollection.getPage(targetIdx);
+      const currPage = pageCollection.getPage(cur);
+      if (!prevPage || !currPage) return false;
+
+      const tempFlap = prevPage.newTemporaryCopy();
+      const flapEl = tempFlap?.getElement?.() as HTMLElement | undefined;
+      if (flapEl) {
+        flapEl.classList.add('portrait-curl-back', 'curl-dir-next');
+        flapEl.classList.remove('curl-dir-prev');
+      }
+
+      const calc = new CalcCtor(0, corner, String(pw), String(ph));
+      backCurl.active = true;
+      backCurl.targetIdx = targetIdx;
+      backCurl.corner = corner;
+      backCurl.prog = 0;
+      backCurl.calc = calc;
+      backCurl.prevPage = prevPage;
+      backCurl.currPage = currPage;
+      backCurl.tempFlap = tempFlap;
+
+      fc.calc = calc;
+      render.setDirection(0);
+      render.setRightPage(prevPage);
+      render.setBottomPage(currPage);
+      render.setFlippingPage(tempFlap);
+      fc.setState(isDrag ? 'user_fold' : 'flipping');
+      return true;
+    };
+
+    const applyBackCurlFrame = (rawProg: number) => {
+      if (!backCurl.active || !backCurl.calc || !render) return;
+      const prog = Math.max(0, Math.min(1, rawProg));
+      backCurl.prog = prog;
+
+      const b = render.getRect();
+      const pw = b.pageWidth;
+      const ph = b.height;
+      const liftDepth = Math.max(24, ph * 0.12);
+      const cornerY = backCurl.corner === 'top' ? liftDepth : ph - liftDepth;
+      const edgeY = backCurl.corner === 'top' ? 2 : ph - 2;
+
+      let pt: { x: number; y: number };
+      if (prog <= 0.84) {
+        const u = prog / 0.84;
+        pt = {
+          x: -pw + 14 + (pw - liftDepth - (-pw + 14)) * u,
+          y: edgeY + (cornerY - edgeY) * u,
+        };
+      } else {
+        const u = (prog - 0.84) / 0.16;
+        pt = {
+          x: pw - liftDepth + (pw - 2 - (pw - liftDepth)) * u,
+          y: cornerY + (edgeY - cornerY) * u,
+        };
+      }
+
+      if (backCurl.calc.calc(pt)) {
+        const flipProg = backCurl.calc.getFlippingProgress();
+        backCurl.currPage.setArea(backCurl.calc.getBottomClipArea());
+        backCurl.currPage.setPosition(backCurl.calc.getBottomPagePosition());
+        backCurl.currPage.setAngle(0);
+        backCurl.currPage.setHardAngle(0);
+        backCurl.tempFlap.setArea(backCurl.calc.getFlippingClipArea());
+        backCurl.tempFlap.setPosition(backCurl.calc.getActiveCorner());
+        backCurl.tempFlap.setAngle(backCurl.calc.getAngle());
+        render.setPageRect(backCurl.calc.getRect());
+        render.setBottomPage(backCurl.currPage);
+        render.setFlippingPage(backCurl.tempFlap);
+        render.setShadowData(
+          backCurl.calc.getShadowStartPoint(),
+          backCurl.calc.getShadowAngle(),
+          flipProg,
+          backCurl.calc.getDirection()
+        );
+        render.drawFrame?.();
+      }
+    };
+
+    const animateBackCurl = (fromProg: number, toProg: number, commitOnEnd: boolean) => {
+      if (backCurl.rafId !== null) {
+        cancelAnimationFrame(backCurl.rafId);
+        backCurl.rafId = null;
+      }
+      const targetIdx = backCurl.targetIdx;
+      const startIdx = currentPageIndexRef.current;
+      const duration = Math.max(220, Math.round(680 * Math.abs(toProg - fromProg)));
+      const startTime = performance.now();
+
+      const step = (now: number) => {
+        const t = Math.min(1, (now - startTime) / duration);
+        const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2.2) / 2;
+        const prog = fromProg + (toProg - fromProg) * eased;
+        applyBackCurlFrame(prog);
+
+        if (t < 1) {
+          backCurl.rafId = requestAnimationFrame(step);
+        } else {
+          backCurl.rafId = null;
+          const finalIdx = commitOnEnd ? targetIdx : startIdx;
+          stopBackCurlCleanup(finalIdx);
+          if (commitOnEnd) {
+            currentPageIndexRef.current = targetIdx;
+            setCurrentPageIndex(targetIdx);
+            const actualMaxIdx = Math.max(0, (book.pages?.length || pages.length) - 1);
+            onPageSelectRef.current?.(Math.min(actualMaxIdx, targetIdx));
+          }
         }
       };
+
+      applyBackCurlFrame(fromProg);
+      backCurl.rafId = requestAnimationFrame(step);
+    };
+
+    const triggerNativeBackCurl = (corner: 'top' | 'bottom' = 'bottom') => {
+      const now = Date.now();
+      if (now - lastFlipTimeRef.current < 320) return;
+      if (currentPageIndexRef.current <= 0) return;
+      lastFlipTimeRef.current = now;
+      const targetIdx = currentPageIndexRef.current - 1;
+      if (startBackCurl(targetIdx, corner, false)) {
+        triggerAudio();
+        animateBackCurl(0.02, 1, true);
+      } else {
+        pf.flipPrev(corner);
+      }
+    };
+
+    backCurlCtrlRef.current = {
+      triggerFlipPrev: triggerNativeBackCurl,
+      cancel: () => stopBackCurlCleanup(currentPageIndexRef.current),
+    };
+
+    // Unified Portrait Gesture Router (Left = Locked Spine + Native Reverse-Next Curl, Right = Open/Curl)
+    if (
+      ui &&
+      ui.distElement &&
+      ui.onMouseDown &&
+      ui.onMouseMove &&
+      ui.onMouseUp &&
+      ui.onTouchStart &&
+      ui.onTouchMove &&
+      ui.onTouchEnd
+    ) {
+      const origMouseDown = ui.onMouseDown;
+      const origMouseMove = ui.onMouseMove;
+      const origMouseUp = ui.onMouseUp;
+
+      ui.distElement.removeEventListener('mousedown', origMouseDown);
+      window.removeEventListener('mousemove', origMouseMove);
+      window.removeEventListener('mouseup', origMouseUp);
+      ui.distElement.removeEventListener('touchstart', ui.onTouchStart);
+      window.removeEventListener('touchmove', ui.onTouchMove);
+      window.removeEventListener('touchend', ui.onTouchEnd);
+
+      const gesture = {
+        active: false,
+        isTouch: false,
+        startPt: { x: 0, y: 0 },
+        startTime: 0,
+        forwardShiftX: 0,
+        mode: 'pending' as 'pending' | 'forward' | 'back-drag',
+      };
+
+      const startPortraitPress = (pt: { x: number; y: number }, isTouch: boolean) => {
+        if (backCurl.rafId !== null) return;
+        gesture.active = true;
+        gesture.isTouch = isTouch;
+        gesture.startPt = pt;
+        gesture.startTime = Date.now();
+        gesture.forwardShiftX = 0;
+        gesture.mode = 'pending';
+      };
+
+      const movePortraitPress = (pt: { x: number; y: number }, isTouch: boolean) => {
+        if (!gesture.active) {
+          if (!isTouch && !backCurl.active) {
+            ui.app.userMove(pt, false);
+          }
+          return;
+        }
+
+        const pw = render?.getRect?.()?.pageWidth || dims.pageW;
+        const ph = render?.getRect?.()?.height || dims.pageH;
+        const dx = pt.x - gesture.startPt.x;
+        const dy = pt.y - gesture.startPt.y;
+
+        if (gesture.mode === 'pending') {
+          if (Math.hypot(dx, dy) > 6) {
+            if (dx > 0) {
+              // Left -> Right drag: Native StPageFlip corner-curl unrolling Left Spine -> Right
+              if (currentPageIndexRef.current > 0) {
+                gesture.mode = 'back-drag';
+                ui.app.isUserTouch = false;
+                ui.app.isUserMove = false;
+                const corner = gesture.startPt.y < ph / 2 ? 'top' : 'bottom';
+                if (startBackCurl(currentPageIndexRef.current - 1, corner, true)) {
+                  const prog = Math.max(0.02, Math.min(0.99, dx / (pw * 0.72)));
+                  applyBackCurlFrame(prog);
+                }
+              }
+            } else {
+              // Right -> Left drag: Always start peel cleanly from the Right outer edge
+              if (currentPageIndexRef.current < pageCollection.getPageCount() - 1) {
+                gesture.mode = 'forward';
+                const edgeOriginX = Math.max(gesture.startPt.x, pw - 6);
+                gesture.forwardShiftX = edgeOriginX - gesture.startPt.x;
+                ui.app.startUserTouch({ x: edgeOriginX, y: gesture.startPt.y });
+                ui.app.userMove(
+                  { x: Math.max(-pw, pt.x + gesture.forwardShiftX), y: pt.y },
+                  isTouch
+                );
+              }
+            }
+          }
+          return;
+        }
+
+        if (gesture.mode === 'back-drag' && backCurl.active) {
+          const prog = Math.max(0.02, Math.min(0.99, dx / (pw * 0.72)));
+          applyBackCurlFrame(prog);
+          return;
+        }
+
+        if (gesture.mode === 'forward') {
+          ui.app.userMove(
+            { x: Math.max(-pw, pt.x + gesture.forwardShiftX), y: pt.y },
+            isTouch
+          );
+        }
+      };
+
+      const endPortraitPress = (pt: { x: number; y: number }) => {
+        if (!gesture.active) return;
+        const mode = gesture.mode;
+        const startPt = gesture.startPt;
+        const startTime = gesture.startTime;
+        gesture.active = false;
+        gesture.mode = 'pending';
+
+        const pw = render?.getRect?.()?.pageWidth || dims.pageW;
+        const ph = render?.getRect?.()?.height || dims.pageH;
+        const dx = pt.x - startPt.x;
+        const dt = Date.now() - startTime;
+
+        if (mode === 'back-drag' && backCurl.active) {
+          const dragFrac = Math.max(0, Math.min(1, dx / (pw * 0.72)));
+          const shouldCommit = dragFrac >= 0.32 || (dx > 22 && dt < 340);
+          if (shouldCommit) triggerAudio();
+          animateBackCurl(backCurl.prog, shouldCommit ? 1 : 0, shouldCommit);
+          return;
+        }
+
+        if (mode === 'forward') {
+          const isFastLeftSwipe = dx < -22 && dt < 340;
+          if (
+            isFastLeftSwipe &&
+            fc &&
+            fc.getState &&
+            fc.getState() === 'user_fold' &&
+            fc.getCalculation &&
+            fc.getCalculation()
+          ) {
+            const pos = fc.getCalculation().getPosition();
+            const bounds = fc.getBoundsRect();
+            const targetY = fc.getCalculation().getCorner() === 'bottom' ? bounds.height : 0;
+            fc.animateFlippingTo(pos, { x: -bounds.pageWidth, y: targetY }, true);
+            ui.app.isUserTouch = false;
+            ui.app.isUserMove = false;
+            return;
+          }
+          ui.app.userStop(pt, false);
+          return;
+        }
+
+        // Clean Tap / Click (no drag): Left 45% -> Native Reverse-Next Curl, Right 55% -> Forward Curl
+        const corner = startPt.y < ph / 2 ? 'top' : 'bottom';
+        if (startPt.x <= pw * 0.45) {
+          triggerNativeBackCurl(corner);
+        } else {
+          if (fc && fc.getCalculation && fc.getCalculation()) {
+            render?.finishAnimation?.();
+            fc.reset?.();
+          }
+          ui.app.isUserTouch = false;
+          ui.app.isUserMove = false;
+          ui.app.flipNext(corner);
+        }
+      };
+
+      ui.onMouseDown = function (e: MouseEvent) {
+        if (render?.getOrientation?.() !== 'portrait') {
+          origMouseDown(e);
+          return;
+        }
+        if (ui.checkTarget(e.target)) {
+          const pt = ui.getMousePos(e.clientX, e.clientY);
+          startPortraitPress(pt, false);
+          e.preventDefault();
+        }
+      };
+
+      ui.onMouseMove = function (e: MouseEvent) {
+        if (render?.getOrientation?.() !== 'portrait') {
+          origMouseMove(e);
+          return;
+        }
+        const pt = ui.getMousePos(e.clientX, e.clientY);
+        movePortraitPress(pt, false);
+      };
+
+      ui.onMouseUp = function (e: MouseEvent) {
+        if (render?.getOrientation?.() !== 'portrait') {
+          origMouseUp(e);
+          return;
+        }
+        const pt = ui.getMousePos(e.clientX, e.clientY);
+        endPortraitPress(pt);
+      };
+
+      ui.onTouchStart = function (t: TouchEvent) {
+        if (ui.checkTarget(t.target) && t.changedTouches.length > 0) {
+          const touch = t.changedTouches[0];
+          const pt = ui.getMousePos(touch.clientX, touch.clientY);
+          if (render?.getOrientation?.() === 'portrait') {
+            startPortraitPress(pt, true);
+            if (!ui.app.getSettings().mobileScrollSupport && t.cancelable) {
+              t.preventDefault();
+            }
+          } else {
+            ui.touchPoint = { point: pt, time: Date.now() };
+            if (!ui.app.getSettings().mobileScrollSupport && t.cancelable) {
+              t.preventDefault();
+            }
+          }
+        }
+      };
+
+      ui.onTouchMove = function (t: TouchEvent) {
+        if (t.changedTouches.length > 0) {
+          const touch = t.changedTouches[0];
+          const pt = ui.getMousePos(touch.clientX, touch.clientY);
+          if (render?.getOrientation?.() === 'portrait') {
+            movePortraitPress(pt, true);
+            if (t.cancelable) t.preventDefault();
+          } else {
+            if (ui.touchPoint && !ui.app.isUserTouch) {
+              const dx = pt.x - ui.touchPoint.point.x;
+              const dy = pt.y - ui.touchPoint.point.y;
+              if (Math.hypot(dx, dy) > 5) {
+                ui.app.startUserTouch(ui.touchPoint.point);
+              }
+            }
+            if (ui.app.isUserTouch) {
+              ui.app.userMove(pt, true);
+            }
+            if (t.cancelable) t.preventDefault();
+          }
+        }
+      };
+
+      ui.onTouchEnd = function (t: TouchEvent) {
+        if (t.changedTouches.length > 0) {
+          const touch = t.changedTouches[0];
+          const pt = ui.getMousePos(touch.clientX, touch.clientY);
+          if (render?.getOrientation?.() === 'portrait') {
+            endPortraitPress(pt);
+          } else {
+            let handledAsSwipe = false;
+            if (ui.touchPoint !== null) {
+              const dx = pt.x - ui.touchPoint.point.x;
+              const dy = Math.abs(pt.y - ui.touchPoint.point.y);
+              const dt = Date.now() - ui.touchPoint.time;
+              const isFastSwipe =
+                Math.abs(dx) > 22 && dy < Math.max(48, Math.abs(dx) * 1.4) && dt < 320;
+              if (isFastSwipe) {
+                if (ui.app.isUserTouch && fc) {
+                  render?.finishAnimation?.();
+                  fc.reset?.();
+                  ui.app.isUserTouch = false;
+                  ui.app.isUserMove = false;
+                }
+                const corner =
+                  ui.touchPoint.point.y < ui.app.getRender().getRect().height / 2
+                    ? 'top'
+                    : 'bottom';
+                if (dx > 0) {
+                  ui.app.flipPrev(corner);
+                } else {
+                  ui.app.flipNext(corner);
+                }
+                handledAsSwipe = true;
+              } else if (!ui.app.isUserTouch) {
+                ui.app.startUserTouch(ui.touchPoint.point);
+              }
+              ui.touchPoint = null;
+            }
+            ui.app.userStop(pt, handledAsSwipe);
+          }
+        }
+      };
+
+      ui.distElement.addEventListener('mousedown', ui.onMouseDown);
+      window.addEventListener('mousemove', ui.onMouseMove);
+      window.addEventListener('mouseup', ui.onMouseUp);
+      ui.distElement.addEventListener('touchstart', ui.onTouchStart, { passive: false });
+      window.addEventListener('touchmove', ui.onTouchMove, { passive: false });
       window.addEventListener('touchend', ui.onTouchEnd);
     }
 
@@ -557,7 +1019,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
 
         const validCount = (topPt ? 1 : 0) + (sidePt ? 1 : 0) + (botPt ? 1 : 0);
         if (validCount < 2) {
-          if (calc.position && calc.position.x < pw * 0.5) {
+          if (calc.position && calc.position.x < pw * 0.92) {
             return 'polygon(0px 0px, 0px 0px, 0px 0px)';
           }
           return null;
@@ -661,11 +1123,22 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         this.bottomPage.draw('soft');
       };
 
-      // 4. Use a temporary copy for portrait BACK flip so current page curls from Left to Right
+      // 4. Portrait single-page curl: BOTH Forward (dir 0) & Back (dir 1) curl the active sheet's
+      //    temporary clone with a clean paper-back surface (no duplicate text folding over itself!)
       const origGetFlippingPage = pageCollection.getFlippingPage.bind(pageCollection);
       pageCollection.getFlippingPage = function (direction: number) {
-        if (this.render.getOrientation() === 'portrait' && direction === 1) {
-          return this.pages[this.currentSpreadIndex].newTemporaryCopy();
+        if (this.render.getOrientation() === 'portrait') {
+          const flipping =
+            direction === 1
+              ? this.pages[this.currentSpreadIndex].newTemporaryCopy()
+              : origGetFlippingPage(direction);
+          const el = flipping?.getElement?.() as HTMLElement | undefined;
+          if (el) {
+            el.classList.add('portrait-curl-back');
+            el.classList.toggle('curl-dir-prev', direction === 1);
+            el.classList.toggle('curl-dir-next', direction === 0);
+          }
+          return flipping;
         }
         return origGetFlippingPage(direction);
       };
@@ -686,18 +1159,16 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         return direction === 0 ? cur < spreads.length - 1 : cur > 0;
       };
 
-      // 7. Detect Left half (direction 1 = Previous) vs Right half (direction 0 = Next) in portrait mode
+      // 7. Portrait mode opens strictly from Right edge (direction 0); Left edge stays locked as spine
       const origGetDirectionByPoint = fc.getDirectionByPoint.bind(fc);
       fc.getDirectionByPoint = function (touchPos: { x: number; y: number }) {
         if (this.render.getOrientation() === 'portrait') {
-          const b = this.render.boundsRect || this.getBoundsRect();
-          const screenX = touchPos.x - b.pageWidth;
-          return screenX <= b.pageWidth * 0.45 ? 1 : 0;
+          return 0;
         }
         return origGetDirectionByPoint(touchPos);
       };
 
-      // 8. Enable corner peel on ALL 4 corners (top-left, bottom-left, top-right, bottom-right) in portrait mode
+      // 8. Portrait corner peel ONLY on Right corners (top-right / bottom-right); Left spine stays locked
       const origIsPointOnCorners = fc.isPointOnCorners.bind(fc);
       fc.isPointOnCorners = function (globalPos: { x: number; y: number }) {
         if (this.render.getOrientation() === 'portrait') {
@@ -708,11 +1179,10 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           const gx = globalPos.x;
           const gy = globalPos.y;
           if (gx < 0 || gx > pw || gy < 0 || gy > ph) return false;
-          const nearLeft = gx <= cornerArea;
           const nearRight = gx >= pw - cornerArea;
           const nearTop = gy <= cornerArea;
           const nearBottom = gy >= ph - cornerArea;
-          return (nearLeft || nearRight) && (nearTop || nearBottom);
+          return nearRight && (nearTop || nearBottom);
         }
         return origIsPointOnCorners(globalPos);
       };
@@ -736,9 +1206,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         origFlip(globalPos);
       };
 
-      // 10. Smooth threshold completion on touch/mouse release for both Next (dir 0) & Prev (dir 1)
-      //     In PageFlipCalculator, pos.x is already in local mirrored coordinates
-      //     (+pageWidth = unflipped start edge, -pageWidth = flipped target edge) for BOTH directions!
+      // 10. Natural release threshold (45% peel completes, <45% springs back cleanly) for Next & Prev
       const origStopMove = fc.stopMove.bind(fc);
       fc.stopMove = function () {
         if (this.calc === null) return;
@@ -746,7 +1214,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           const pos = this.calc.getPosition();
           const bounds = this.getBoundsRect();
           const targetY = this.calc.getCorner() === 'bottom' ? bounds.height : 0;
-          if (pos.x <= bounds.pageWidth * 0.65) {
+          if (pos.x <= bounds.pageWidth * 0.55) {
             this.animateFlippingTo(pos, { x: -bounds.pageWidth, y: targetY }, true);
           } else {
             this.animateFlippingTo(pos, { x: bounds.pageWidth, y: targetY }, false);
@@ -756,16 +1224,11 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         origStopMove();
       };
 
-      // 11. Ensure button-triggered flipPrev / flipNext in portrait mode also curl from Left/Right corners
+      // 11. Portrait Back uses Native StPageFlip Reverse-Next Curl; Portrait Forward opens from Right corner
       const origFlipPrev = fc.flipPrev.bind(fc);
       fc.flipPrev = function (corner: 'top' | 'bottom' = 'bottom') {
         if (this.render.getOrientation() === 'portrait') {
-          if (pageCollection.getCurrentSpreadIndex() <= 0) return;
-          const b = this.render.boundsRect || this.getBoundsRect();
-          this.flip({
-            x: 16,
-            y: corner === 'top' ? 16 : b.height - 16,
-          });
+          triggerNativeBackCurl(corner);
           return;
         }
         origFlipPrev(corner);
@@ -816,6 +1279,8 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     pageFlipRef.current = pf;
 
     return () => {
+      stopBackCurlCleanup();
+      backCurlCtrlRef.current = null;
       try {
         pf.destroy();
       } catch {
@@ -1398,6 +1863,8 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       <div className="book-stage" id="book-stage" ref={bookStageRef}>
         <div
           className={`flipbook-container ${dims.isMobileLayout ? 'is-mobile' : ''} ${
+            isFlipping ? 'is-flipping-active' : ''
+          } ${
             isCoverClosed ? 'is-cover-closed' : isBackClosed ? 'is-back-closed' : ''
           }`}
           id="book-container"
@@ -1440,6 +1907,17 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
               height: `${dims.pageH}px`,
             }}
           />
+
+          {/* Permanent subtle Left-Spine crease on Mobile Portrait ("left wala side juda rahe") */}
+          {dims.isMobileLayout && (
+            <div
+              className="absolute inset-y-0 left-0 w-3.5 pointer-events-none z-[45]"
+              style={{
+                background:
+                  'linear-gradient(to right, rgba(15, 23, 42, 0.14) 0%, rgba(255, 255, 255, 0.18) 38%, rgba(0, 0, 0, 0) 100%)',
+              }}
+            />
+          )}
         </div>
       </div>
 

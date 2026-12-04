@@ -344,14 +344,22 @@ body.flipbook-fullscreen-active footer {
 .flipbook-container.is-mobile {
   width: var(--page-w) !important;
   border-radius: 8px;
+  overflow: hidden !important;
   transform: translateX(0);
   transition:
     transform var(--anim-speed) cubic-bezier(0.2, 0.8, 0.25, 1),
     width 0.3s ease,
-    height 0.3s ease;
+    height 0.3s ease,
+    box-shadow 0.2s ease;
   box-shadow:
-    0 14px 34px -8px rgba(0, 0, 0, 0.15),
-    0 4px 12px -3px rgba(0, 0, 0, 0.06);
+    0 14px 34px -8px rgba(0, 0, 0, 0.16),
+    0 4px 12px -3px rgba(0, 0, 0, 0.08);
+}
+
+.is-mobile .stf__block,
+.flipbook-container.is-mobile .stf__block {
+  overflow: hidden !important;
+  border-radius: 8px;
 }
 
 .is-mobile .flipbook-container.is-cover-closed,
@@ -723,3 +731,46 @@ body.flipbook-fullscreen-active footer {
   will-change: transform, opacity, clip-path;
 }
 
+/* Mobile Portrait Clean Paper-Back Curl Surface (prevents duplicate page content folding over itself) */
+.portrait-curl-back .a4-page-canvas {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.portrait-curl-back .flip-page-surface {
+  background: linear-gradient(135deg, #ffffff 0%, #f8faf9 58%, #eef2f0 100%) !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+  box-shadow:
+    inset 0 0 18px rgba(15, 23, 42, 0.05),
+    0 6px 18px rgba(0, 0, 0, 0.12) !important;
+}
+
+.portrait-curl-back.curl-dir-next .flip-page-surface {
+  background: linear-gradient(
+    90deg,
+    #d6deda 0%,
+    #f2f5f3 18%,
+    #ffffff 42%,
+    #f6f9f7 68%,
+    #e2e9e6 88%,
+    #cfd9d4 100%
+  ) !important;
+}
+
+.portrait-curl-back.curl-dir-prev .flip-page-surface {
+  background: linear-gradient(
+    270deg,
+    #d6deda 0%,
+    #f2f5f3 18%,
+    #ffffff 42%,
+    #f6f9f7 68%,
+    #e2e9e6 88%,
+    #cfd9d4 100%
+  ) !important;
+}
+
+.portrait-curl-back .flip-page-surface.cover-front,
+.portrait-curl-back .flip-page-surface.cover-back-outer {
+  background: linear-gradient(90deg, #ded7c7 0%, #f7f3eb 20%, #fffef9 44%, #f4efe4 74%, #dbd2c0 100%) !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+}

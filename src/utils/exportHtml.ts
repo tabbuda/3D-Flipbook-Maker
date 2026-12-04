@@ -357,14 +357,20 @@ export function generateStandaloneFlipbookHtml(
       body.is-mobile .flipbook-container {
         width: var(--page-w) !important;
         border-radius: 8px;
+        overflow: hidden !important;
         transform: translateX(0);
         transition:
           transform var(--anim-speed) cubic-bezier(0.2, 0.8, 0.25, 1),
           width 0.3s ease,
           height 0.3s ease;
         box-shadow:
-          0 14px 34px -8px rgba(0, 0, 0, 0.15),
-          0 4px 12px -3px rgba(0, 0, 0, 0.06);
+          0 14px 34px -8px rgba(0, 0, 0, 0.16),
+          0 4px 12px -3px rgba(0, 0, 0, 0.08);
+      }
+
+      body.is-mobile .stf__block {
+        overflow: hidden !important;
+        border-radius: 8px;
       }
 
       body.is-mobile .flipbook-container.is-cover-closed,
@@ -464,6 +470,26 @@ export function generateStandaloneFlipbookHtml(
         top: 0 !important;
         pointer-events: none !important;
         will-change: transform, opacity, clip-path;
+      }
+
+      /* Mobile Portrait Clean Paper-Back Curl Surface */
+      .portrait-curl-back .leaf-face > * {
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+      .portrait-curl-back .leaf-face {
+        background: linear-gradient(135deg, #ffffff 0%, #f8faf9 58%, #eef2f0 100%) !important;
+        border: 1px solid rgba(15, 23, 42, 0.08) !important;
+        box-shadow: inset 0 0 18px rgba(15, 23, 42, 0.05), 0 6px 18px rgba(0, 0, 0, 0.12) !important;
+      }
+      .portrait-curl-back.curl-dir-next .leaf-face {
+        background: linear-gradient(90deg, #d6deda 0%, #f2f5f3 18%, #ffffff 42%, #f6f9f7 68%, #e2e9e6 88%, #cfd9d4 100%) !important;
+      }
+      .portrait-curl-back.curl-dir-prev .leaf-face {
+        background: linear-gradient(270deg, #d6deda 0%, #f2f5f3 18%, #ffffff 42%, #f6f9f7 68%, #e2e9e6 88%, #cfd9d4 100%) !important;
+      }
+      .portrait-curl-back .leaf-face.is-cover {
+        background: linear-gradient(90deg, #ded7c7 0%, #f7f3eb 20%, #fffef9 44%, #f4efe4 74%, #dbd2c0 100%) !important;
       }
 
       /* 3D Leaf Sheet */
@@ -2303,9 +2329,25 @@ export function generateStandaloneFlipbookHtml(
             totalW +
             "px;height:" +
             currentPageH +
-            'px;position:relative;"></div>';
+            'px;position:relative;"></div>' +
+            (isMobile
+              ? '<div style="position:absolute;top:0;bottom:0;left:0;width:14px;pointer-events:none;z-index:45;background:linear-gradient(to right, rgba(15,23,42,0.14) 0%, rgba(255,255,255,0.18) 38%, rgba(0,0,0,0) 100%);"></div>'
+              : "");
 
           var mountEl = document.getElementById("stf-mount");
+          var CalcCtor = null;
+          var backCurl = {
+            rafId: null,
+            active: false,
+            targetIdx: 0,
+            corner: "bottom",
+            prog: 0,
+            calc: null,
+            prevPage: null,
+            currPage: null,
+            tempFlap: null,
+          };
+
           var bookEl = document.createElement("div");
           bookEl.style.width = totalW + "px";
           bookEl.style.height = currentPageH + "px";
@@ -2354,47 +2396,448 @@ export function generateStandaloneFlipbookHtml(
 
           pf.loadFromHTML(pageElements);
 
-          // Apply Soft Clip-Path Fix & Mobile Portrait Bilateral Corner-Curl Patch
+          // Apply Soft Clip-Path Fix & Mobile Portrait Native Reverse-Next Curl Patch
           var render = pf.getRender();
           var pageCollection = pf.getPageCollection();
           var fc = pf.getFlipController();
           var ui = pf.getUI();
 
-          // Ensure quick mobile touch taps (< 250ms) also trigger page flip
-          if (ui && ui.distElement && ui.onTouchEnd) {
-            ui.distElement.removeEventListener("touchend", ui.onTouchEnd);
-            window.removeEventListener("touchend", ui.onTouchEnd);
-            ui.onTouchEnd = function (t) {
-              if (t.changedTouches.length > 0) {
-                var e = t.changedTouches[0];
-                var i = ui.getMousePos(e.clientX, e.clientY);
-                var s = false;
-                if (ui.touchPoint !== null) {
-                  var dx = i.x - ui.touchPoint.point.x;
-                  var dy = Math.abs(i.y - ui.touchPoint.point.y);
-                  if (
-                    Math.abs(dx) > ui.swipeDistance &&
-                    dy < 2 * ui.swipeDistance &&
-                    Date.now() - ui.touchPoint.time < ui.swipeTimeout
-                  ) {
-                    var corner =
-                      ui.touchPoint.point.y < ui.app.getRender().getRect().height / 2
-                        ? "top"
-                        : "bottom";
-                    if (dx > 0) {
-                      ui.app.flipPrev(corner);
-                    } else {
-                      ui.app.flipNext(corner);
-                    }
-                    s = true;
-                  } else if (!ui.app.isUserTouch) {
-                    ui.app.startUserTouch(ui.touchPoint.point);
-                  }
-                  ui.touchPoint = null;
+          if (isMobile && render && pageCollection && fc && pageCollection.getPageCount() >= 2) {
+            try {
+              pageCollection.show(0);
+              fc.start({ x: currentPageW - 10, y: currentPageH - 2 });
+              CalcCtor = fc.calc && fc.calc.constructor ? fc.calc.constructor : null;
+              fc.reset();
+              render.setBottomPage(null);
+              render.setFlippingPage(null);
+              render.clearShadow();
+              pageCollection.show(currentPageIndex);
+            } catch (e) {}
+          }
+
+          function stopBackCurlCleanup(restoreIdx) {
+            if (backCurl.rafId !== null) {
+              cancelAnimationFrame(backCurl.rafId);
+              backCurl.rafId = null;
+            }
+            if (backCurl.active && render && fc) {
+              render.setBottomPage(null);
+              render.setFlippingPage(null);
+              render.clearShadow();
+              fc.reset();
+              fc.setState("read");
+              if (typeof restoreIdx === "number") {
+                try {
+                  pf.turnToPage(restoreIdx);
+                } catch (e) {}
+                if (render.drawFrame) render.drawFrame();
+              }
+            }
+            backCurl.active = false;
+            backCurl.calc = null;
+            backCurl.prevPage = null;
+            backCurl.currPage = null;
+            backCurl.tempFlap = null;
+          }
+
+          function startBackCurl(targetIdx, corner, isDrag) {
+            if (!render || !pageCollection || !fc || !CalcCtor) return false;
+            var cur = currentPageIndex;
+            if (targetIdx < 0 || cur <= 0 || targetIdx >= cur) return false;
+
+            if (fc.getCalculation && fc.getCalculation()) {
+              if (render.finishAnimation) render.finishAnimation();
+              if (fc.reset) fc.reset();
+            }
+            stopBackCurlCleanup();
+
+            var b = render.getRect();
+            var pw = b.pageWidth;
+            var ph = b.height;
+            var prevPage = pageCollection.getPage(targetIdx);
+            var currPage = pageCollection.getPage(cur);
+            if (!prevPage || !currPage) return false;
+
+            var tempFlap = prevPage.newTemporaryCopy();
+            var flapEl = tempFlap && tempFlap.getElement ? tempFlap.getElement() : null;
+            if (flapEl) {
+              flapEl.classList.add("portrait-curl-back", "curl-dir-next");
+              flapEl.classList.remove("curl-dir-prev");
+            }
+
+            var calc = new CalcCtor(0, corner || "bottom", String(pw), String(ph));
+            backCurl.active = true;
+            backCurl.targetIdx = targetIdx;
+            backCurl.corner = corner || "bottom";
+            backCurl.prog = 0;
+            backCurl.calc = calc;
+            backCurl.prevPage = prevPage;
+            backCurl.currPage = currPage;
+            backCurl.tempFlap = tempFlap;
+
+            fc.calc = calc;
+            render.setDirection(0);
+            render.setRightPage(prevPage);
+            render.setBottomPage(currPage);
+            render.setFlippingPage(tempFlap);
+            fc.setState(isDrag ? "user_fold" : "flipping");
+            return true;
+          }
+
+          function applyBackCurlFrame(rawProg) {
+            if (!backCurl.active || !backCurl.calc || !render) return;
+            var prog = Math.max(0, Math.min(1, rawProg));
+            backCurl.prog = prog;
+
+            var b = render.getRect();
+            var pw = b.pageWidth;
+            var ph = b.height;
+            var liftDepth = Math.max(24, ph * 0.12);
+            var cornerY = backCurl.corner === "top" ? liftDepth : ph - liftDepth;
+            var edgeY = backCurl.corner === "top" ? 2 : ph - 2;
+
+            var pt;
+            if (prog <= 0.84) {
+              var u = prog / 0.84;
+              pt = {
+                x: -pw + 14 + (pw - liftDepth - (-pw + 14)) * u,
+                y: edgeY + (cornerY - edgeY) * u,
+              };
+            } else {
+              var u2 = (prog - 0.84) / 0.16;
+              pt = {
+                x: pw - liftDepth + (pw - 2 - (pw - liftDepth)) * u2,
+                y: cornerY + (edgeY - cornerY) * u2,
+              };
+            }
+
+            if (backCurl.calc.calc(pt)) {
+              var flipProg = backCurl.calc.getFlippingProgress();
+              backCurl.currPage.setArea(backCurl.calc.getBottomClipArea());
+              backCurl.currPage.setPosition(backCurl.calc.getBottomPagePosition());
+              backCurl.currPage.setAngle(0);
+              backCurl.currPage.setHardAngle(0);
+              backCurl.tempFlap.setArea(backCurl.calc.getFlippingClipArea());
+              backCurl.tempFlap.setPosition(backCurl.calc.getActiveCorner());
+              backCurl.tempFlap.setAngle(backCurl.calc.getAngle());
+              render.setPageRect(backCurl.calc.getRect());
+              render.setBottomPage(backCurl.currPage);
+              render.setFlippingPage(backCurl.tempFlap);
+              render.setShadowData(
+                backCurl.calc.getShadowStartPoint(),
+                backCurl.calc.getShadowAngle(),
+                flipProg,
+                backCurl.calc.getDirection()
+              );
+              if (render.drawFrame) render.drawFrame();
+            }
+          }
+
+          function animateBackCurl(fromProg, toProg, commitOnEnd) {
+            if (backCurl.rafId !== null) {
+              cancelAnimationFrame(backCurl.rafId);
+              backCurl.rafId = null;
+            }
+            var targetIdx = backCurl.targetIdx;
+            var startIdx = currentPageIndex;
+            var duration = Math.max(220, Math.round(680 * Math.abs(toProg - fromProg)));
+            var startTime = performance.now();
+
+            function step(now) {
+              var t = Math.min(1, (now - startTime) / duration);
+              var eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2.2) / 2;
+              var prog = fromProg + (toProg - fromProg) * eased;
+              applyBackCurlFrame(prog);
+
+              if (t < 1) {
+                backCurl.rafId = requestAnimationFrame(step);
+              } else {
+                backCurl.rafId = null;
+                var finalIdx = commitOnEnd ? targetIdx : startIdx;
+                stopBackCurlCleanup(finalIdx);
+                if (commitOnEnd) {
+                  currentPageIndex = targetIdx;
+                  updateNavButtons();
+                  updateBookCoverPosition();
                 }
-                ui.app.userStop(i, s);
+              }
+            }
+
+            applyBackCurlFrame(fromProg);
+            backCurl.rafId = requestAnimationFrame(step);
+          }
+
+          window.__cancelMobileBackCurl = function () {
+            stopBackCurlCleanup(currentPageIndex);
+          };
+
+          window.__triggerMobileSpinePrev = function (corner) {
+            if (!corner) corner = "bottom";
+            if (currentPageIndex <= 0) return;
+            var now = Date.now();
+            if (now - lastFlipTime < 280) return;
+            lastFlipTime = now;
+            if (startBackCurl(currentPageIndex - 1, corner, false)) {
+              playPageTurnSound();
+              animateBackCurl(0.02, 1, true);
+            } else {
+              playPageTurnSound();
+              pf.flipPrev(corner);
+            }
+          };
+
+          // Unified Portrait Gesture Router (Left = Locked Spine + Native Reverse-Next Curl, Right = Open/Curl)
+          if (
+            ui &&
+            ui.distElement &&
+            ui.onMouseDown &&
+            ui.onMouseMove &&
+            ui.onMouseUp &&
+            ui.onTouchStart &&
+            ui.onTouchMove &&
+            ui.onTouchEnd
+          ) {
+            var origMouseDown = ui.onMouseDown;
+            var origMouseMove = ui.onMouseMove;
+            var origMouseUp = ui.onMouseUp;
+
+            ui.distElement.removeEventListener("mousedown", origMouseDown);
+            window.removeEventListener("mousemove", origMouseMove);
+            window.removeEventListener("mouseup", origMouseUp);
+            ui.distElement.removeEventListener("touchstart", ui.onTouchStart);
+            window.removeEventListener("touchmove", ui.onTouchMove);
+            window.removeEventListener("touchend", ui.onTouchEnd);
+
+            var pGesture = {
+              active: false,
+              isTouch: false,
+              startPt: { x: 0, y: 0 },
+              startTime: 0,
+              mode: "pending",
+            };
+
+            function startPortraitPress(pt, isTouch) {
+              if (backCurl.rafId !== null) return;
+              pGesture.active = true;
+              pGesture.isTouch = isTouch;
+              pGesture.startPt = pt;
+              pGesture.startTime = Date.now();
+              pGesture.forwardShiftX = 0;
+              pGesture.mode = "pending";
+            }
+
+            function movePortraitPress(pt, isTouch) {
+              if (!pGesture.active) {
+                if (!isTouch && !backCurl.active) ui.app.userMove(pt, false);
+                return;
+              }
+              var pw = (render && render.getRect && render.getRect().pageWidth) || currentPageW;
+              var ph = (render && render.getRect && render.getRect().height) || currentPageH;
+              var dx = pt.x - pGesture.startPt.x;
+              var dy = pt.y - pGesture.startPt.y;
+
+              if (pGesture.mode === "pending") {
+                if (Math.hypot(dx, dy) > 6) {
+                  if (dx > 0) {
+                    if (currentPageIndex > 0) {
+                      pGesture.mode = "back-drag";
+                      ui.app.isUserTouch = false;
+                      ui.app.isUserMove = false;
+                      var corner = pGesture.startPt.y < ph / 2 ? "top" : "bottom";
+                      if (startBackCurl(currentPageIndex - 1, corner, true)) {
+                        var initProg = Math.max(0.02, Math.min(0.99, dx / (pw * 0.72)));
+                        applyBackCurlFrame(initProg);
+                      }
+                    }
+                  } else {
+                    if (currentPageIndex < pages.length - 1) {
+                      pGesture.mode = "forward";
+                      var edgeOriginX = Math.max(pGesture.startPt.x, pw - 6);
+                      pGesture.forwardShiftX = edgeOriginX - pGesture.startPt.x;
+                      ui.app.startUserTouch({ x: edgeOriginX, y: pGesture.startPt.y });
+                      ui.app.userMove(
+                        { x: Math.max(-pw, pt.x + (pGesture.forwardShiftX || 0)), y: pt.y },
+                        isTouch
+                      );
+                    }
+                  }
+                }
+                return;
+              }
+
+              if (pGesture.mode === "back-drag" && backCurl.active) {
+                var prog = Math.max(0.02, Math.min(0.99, dx / (pw * 0.72)));
+                applyBackCurlFrame(prog);
+                return;
+              }
+
+              if (pGesture.mode === "forward") {
+                ui.app.userMove(
+                  { x: Math.max(-pw, pt.x + (pGesture.forwardShiftX || 0)), y: pt.y },
+                  isTouch
+                );
+              }
+            }
+
+            function endPortraitPress(pt) {
+              if (!pGesture.active) return;
+              var mode = pGesture.mode;
+              var startPt = pGesture.startPt;
+              var startTime = pGesture.startTime;
+              pGesture.active = false;
+              pGesture.mode = "pending";
+
+              var pw = (render && render.getRect && render.getRect().pageWidth) || currentPageW;
+              var ph = (render && render.getRect && render.getRect().height) || currentPageH;
+              var dx = pt.x - startPt.x;
+              var dt = Date.now() - startTime;
+
+              if (mode === "back-drag" && backCurl.active) {
+                var dragFrac = Math.max(0, Math.min(1, dx / (pw * 0.72)));
+                var shouldCommit = dragFrac >= 0.32 || (dx > 22 && dt < 340);
+                if (shouldCommit) playPageTurnSound();
+                animateBackCurl(backCurl.prog, shouldCommit ? 1 : 0, shouldCommit);
+                return;
+              }
+
+              if (mode === "forward") {
+                var isFastLeft = dx < -22 && dt < 340;
+                if (
+                  isFastLeft &&
+                  fc &&
+                  fc.getState &&
+                  fc.getState() === "user_fold" &&
+                  fc.getCalculation &&
+                  fc.getCalculation()
+                ) {
+                  var pos = fc.getCalculation().getPosition();
+                  var bounds = fc.getBoundsRect();
+                  var targetY = fc.getCalculation().getCorner() === "bottom" ? bounds.height : 0;
+                  fc.animateFlippingTo(pos, { x: -bounds.pageWidth, y: targetY }, true);
+                  ui.app.isUserTouch = false;
+                  ui.app.isUserMove = false;
+                  return;
+                }
+                ui.app.userStop(pt, false);
+                return;
+              }
+
+              var corner = startPt.y < ph / 2 ? "top" : "bottom";
+              if (startPt.x <= pw * 0.45) {
+                window.__triggerMobileSpinePrev(corner);
+              } else {
+                if (fc && fc.getCalculation && fc.getCalculation()) {
+                  if (render && render.finishAnimation) render.finishAnimation();
+                  if (fc.reset) fc.reset();
+                }
+                ui.app.isUserTouch = false;
+                ui.app.isUserMove = false;
+                ui.app.flipNext(corner);
+              }
+            }
+
+            ui.onMouseDown = function (e) {
+              if (!render || render.getOrientation() !== "portrait") {
+                origMouseDown(e);
+                return;
+              }
+              if (ui.checkTarget(e.target)) {
+                startPortraitPress(ui.getMousePos(e.clientX, e.clientY), false);
+                e.preventDefault();
               }
             };
+
+            ui.onMouseMove = function (e) {
+              if (!render || render.getOrientation() !== "portrait") {
+                origMouseMove(e);
+                return;
+              }
+              movePortraitPress(ui.getMousePos(e.clientX, e.clientY), false);
+            };
+
+            ui.onMouseUp = function (e) {
+              if (!render || render.getOrientation() !== "portrait") {
+                origMouseUp(e);
+                return;
+              }
+              endPortraitPress(ui.getMousePos(e.clientX, e.clientY));
+            };
+
+            ui.onTouchStart = function (t) {
+              if (ui.checkTarget(t.target) && t.changedTouches.length > 0) {
+                var touch = t.changedTouches[0];
+                var pt = ui.getMousePos(touch.clientX, touch.clientY);
+                if (render && render.getOrientation() === "portrait") {
+                  startPortraitPress(pt, true);
+                  if (!ui.app.getSettings().mobileScrollSupport && t.cancelable) t.preventDefault();
+                } else {
+                  ui.touchPoint = { point: pt, time: Date.now() };
+                  if (!ui.app.getSettings().mobileScrollSupport && t.cancelable) t.preventDefault();
+                }
+              }
+            };
+
+            ui.onTouchMove = function (t) {
+              if (t.changedTouches.length > 0) {
+                var touch = t.changedTouches[0];
+                var pt = ui.getMousePos(touch.clientX, touch.clientY);
+                if (render && render.getOrientation() === "portrait") {
+                  movePortraitPress(pt, true);
+                  if (t.cancelable) t.preventDefault();
+                } else {
+                  if (ui.touchPoint && !ui.app.isUserTouch) {
+                    var dx = pt.x - ui.touchPoint.point.x;
+                    var dy = pt.y - ui.touchPoint.point.y;
+                    if (Math.hypot(dx, dy) > 5) ui.app.startUserTouch(ui.touchPoint.point);
+                  }
+                  if (ui.app.isUserTouch) ui.app.userMove(pt, true);
+                  if (t.cancelable) t.preventDefault();
+                }
+              }
+            };
+
+            ui.onTouchEnd = function (t) {
+              if (t.changedTouches.length > 0) {
+                var touch = t.changedTouches[0];
+                var pt = ui.getMousePos(touch.clientX, touch.clientY);
+                if (render && render.getOrientation() === "portrait") {
+                  endPortraitPress(pt);
+                } else {
+                  var handledAsSwipe = false;
+                  if (ui.touchPoint !== null) {
+                    var dx = pt.x - ui.touchPoint.point.x;
+                    var dy = Math.abs(pt.y - ui.touchPoint.point.y);
+                    var dt = Date.now() - ui.touchPoint.time;
+                    var isFastSwipe = Math.abs(dx) > 22 && dy < Math.max(48, Math.abs(dx) * 1.4) && dt < 320;
+                    if (isFastSwipe) {
+                      if (ui.app.isUserTouch && fc) {
+                        if (render && render.finishAnimation) render.finishAnimation();
+                        if (fc.reset) fc.reset();
+                        ui.app.isUserTouch = false;
+                        ui.app.isUserMove = false;
+                      }
+                      var corner =
+                        ui.touchPoint.point.y < ui.app.getRender().getRect().height / 2
+                          ? "top"
+                          : "bottom";
+                      if (dx > 0) ui.app.flipPrev(corner);
+                      else ui.app.flipNext(corner);
+                      handledAsSwipe = true;
+                    } else if (!ui.app.isUserTouch) {
+                      ui.app.startUserTouch(ui.touchPoint.point);
+                    }
+                    ui.touchPoint = null;
+                  }
+                  ui.app.userStop(pt, handledAsSwipe);
+                }
+              }
+            };
+
+            ui.distElement.addEventListener("mousedown", ui.onMouseDown);
+            window.addEventListener("mousemove", ui.onMouseMove);
+            window.addEventListener("mouseup", ui.onMouseUp);
+            ui.distElement.addEventListener("touchstart", ui.onTouchStart, { passive: false });
+            window.addEventListener("touchmove", ui.onTouchMove, { passive: false });
             window.addEventListener("touchend", ui.onTouchEnd);
           }
 
@@ -2488,7 +2931,7 @@ export function generateStandaloneFlipbookHtml(
 
               var validCount = (topPt ? 1 : 0) + (sidePt ? 1 : 0) + (botPt ? 1 : 0);
               if (validCount < 2) {
-                if (calc.position && calc.position.x < pw * 0.5) {
+                if (calc.position && calc.position.x < pw * 0.92) {
                   return "polygon(0px 0px, 0px 0px, 0px 0px)";
                 }
                 return null;
@@ -2588,11 +3031,21 @@ export function generateStandaloneFlipbookHtml(
               this.bottomPage.draw("soft");
             };
 
-            // 4. Use a temporary copy for portrait BACK flip so current page curls from Left to Right
+            // 4. Portrait single-page curl: clean paper-back sheet for BOTH Forward & Back
             var origGetFlippingPage = pageCollection.getFlippingPage.bind(pageCollection);
             pageCollection.getFlippingPage = function (direction) {
-              if (this.render.getOrientation() === "portrait" && direction === 1) {
-                return this.pages[this.currentSpreadIndex].newTemporaryCopy();
+              if (this.render.getOrientation() === "portrait") {
+                var flipping =
+                  direction === 1
+                    ? this.pages[this.currentSpreadIndex].newTemporaryCopy()
+                    : origGetFlippingPage(direction);
+                var el = flipping && flipping.getElement ? flipping.getElement() : null;
+                if (el) {
+                  el.classList.add("portrait-curl-back");
+                  el.classList.toggle("curl-dir-prev", direction === 1);
+                  el.classList.toggle("curl-dir-next", direction === 0);
+                }
+                return flipping;
               }
               return origGetFlippingPage(direction);
             };
@@ -2613,18 +3066,16 @@ export function generateStandaloneFlipbookHtml(
               return direction === 0 ? cur < spreads.length - 1 : cur > 0;
             };
 
-            // 7. Detect Left half (direction 1 = Previous) vs Right half (direction 0 = Next) in portrait mode
+            // 7. Portrait mode opens strictly from Right edge (direction 0); Left edge stays locked spine
             var origGetDirectionByPoint = fc.getDirectionByPoint.bind(fc);
             fc.getDirectionByPoint = function (touchPos) {
               if (this.render.getOrientation() === "portrait") {
-                var b = this.render.boundsRect || this.getBoundsRect();
-                var screenX = touchPos.x - b.pageWidth;
-                return screenX <= b.pageWidth * 0.45 ? 1 : 0;
+                return 0;
               }
               return origGetDirectionByPoint(touchPos);
             };
 
-            // 8. Enable corner peel on ALL 4 corners in portrait mode
+            // 8. Portrait corner peel ONLY on Right corners; Left spine stays locked
             var origIsPointOnCorners = fc.isPointOnCorners.bind(fc);
             fc.isPointOnCorners = function (globalPos) {
               if (this.render.getOrientation() === "portrait") {
@@ -2635,11 +3086,10 @@ export function generateStandaloneFlipbookHtml(
                 var gx = globalPos.x;
                 var gy = globalPos.y;
                 if (gx < 0 || gx > pw || gy < 0 || gy > ph) return false;
-                var nearLeft = gx <= cornerArea;
                 var nearRight = gx >= pw - cornerArea;
                 var nearTop = gy <= cornerArea;
                 var nearBottom = gy >= ph - cornerArea;
-                return (nearLeft || nearRight) && (nearTop || nearBottom);
+                return nearRight && (nearTop || nearBottom);
               }
               return origIsPointOnCorners(globalPos);
             };
@@ -2673,7 +3123,7 @@ export function generateStandaloneFlipbookHtml(
                 var pos = this.calc.getPosition();
                 var bounds = this.getBoundsRect();
                 var targetY = this.calc.getCorner() === "bottom" ? bounds.height : 0;
-                if (pos.x <= bounds.pageWidth * 0.65) {
+                if (pos.x <= bounds.pageWidth * 0.55) {
                   this.animateFlippingTo(pos, { x: -bounds.pageWidth, y: targetY }, true);
                 } else {
                   this.animateFlippingTo(pos, { x: bounds.pageWidth, y: targetY }, false);
@@ -2683,17 +3133,12 @@ export function generateStandaloneFlipbookHtml(
               origStopMove();
             };
 
-            // 11. Button-triggered flipPrev / flipNext in portrait mode also curl from Left/Right corners
+            // 11. Portrait Back uses Native StPageFlip Reverse-Next Curl
             var origFlipPrev = fc.flipPrev.bind(fc);
             fc.flipPrev = function (corner) {
               if (!corner) corner = "bottom";
               if (this.render.getOrientation() === "portrait") {
-                if (pageCollection.getCurrentSpreadIndex() <= 0) return;
-                var b = this.render.boundsRect || this.getBoundsRect();
-                this.flip({
-                  x: 16,
-                  y: corner === "top" ? 16 : b.height - 16,
-                });
+                if (window.__triggerMobileSpinePrev) window.__triggerMobileSpinePrev(corner);
                 return;
               }
               origFlipPrev(corner);
@@ -2922,6 +3367,10 @@ export function generateStandaloneFlipbookHtml(
 
         window.flipPrev = function () {
           if (!pageFlipInstance) return;
+          if (document.body.classList.contains("is-mobile") && window.__triggerMobileSpinePrev) {
+            window.__triggerMobileSpinePrev("bottom");
+            return;
+          }
           var now = Date.now();
           if (now - lastFlipTime < 280 || currentPageIndex <= 0) return;
           lastFlipTime = now;
@@ -2933,6 +3382,7 @@ export function generateStandaloneFlipbookHtml(
           if (!pageFlipInstance) return;
           var clamped = Math.max(0, Math.min(totalPagesCount - 1, targetIdx));
           if (clamped === currentPageIndex) return;
+          if (window.__cancelMobileBackCurl) window.__cancelMobileBackCurl();
           playPageTurnSound();
           pageFlipInstance.turnToPage(clamped);
           currentPageIndex = clamped;
