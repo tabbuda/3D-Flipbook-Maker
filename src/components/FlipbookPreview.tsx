@@ -13,6 +13,9 @@ import {
   Pause,
   ZoomIn,
   ZoomOut,
+  Monitor,
+  Smartphone,
+  Eye,
 } from 'lucide-react';
 
 interface FlipbookPreviewProps {
@@ -20,6 +23,8 @@ interface FlipbookPreviewProps {
   activePageIndex?: number;
   onPageSelect?: (index: number) => void;
   isMobilePreviewMode?: boolean;
+  onTogglePreviewMode?: () => void;
+  onOpenReader?: () => void;
   onExportHtml?: () => void;
   onEditPage?: () => void;
   isMobileLayoutProp?: boolean;
@@ -35,6 +40,8 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
   activePageIndex = 0,
   onPageSelect,
   isMobilePreviewMode = false,
+  onTogglePreviewMode,
+  onOpenReader,
   hideInternalControls = false,
 }) => {
   const theme = COVER_THEMES[book.themeId] || COVER_THEMES['emerald-gold'];
@@ -1335,6 +1342,34 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           >
             {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
+
+          {/* Spread vs Single Leaf Toggle (Desktop Studio) */}
+          {onTogglePreviewMode && (
+            <button
+              type="button"
+              className="float-icon-btn hidden lg:flex"
+              title={isMobilePreviewMode ? 'Switch to Dual Spread' : 'Switch to Single Leaf'}
+              onClick={onTogglePreviewMode}
+            >
+              {isMobilePreviewMode ? (
+                <Monitor className="w-4 h-4 text-emerald-700" />
+              ) : (
+                <Smartphone className="w-4 h-4" />
+              )}
+            </button>
+          )}
+
+          {/* Fullscreen Reader Mode */}
+          {onOpenReader && (
+            <button
+              type="button"
+              className="float-icon-btn"
+              title="Open Distraction-Free Reader"
+              onClick={onOpenReader}
+            >
+              <Eye className="w-4 h-4 text-emerald-700" />
+            </button>
+          )}
 
           {/* Fullscreen Toggle */}
           <button

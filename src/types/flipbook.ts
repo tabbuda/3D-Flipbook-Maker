@@ -293,6 +293,7 @@ export interface PageContent {
   blocks?: PageBlock[];
   isPdfPage?: boolean;
   coverImageUrl?: string;
+  coverStyle?: string;
   aspectRatio?: number;
   orientation?: 'portrait' | 'landscape' | 'square';
 }
@@ -373,7 +374,7 @@ export interface TemplatePreset {
 }
 
 export type StageBackdrop = 'studio' | 'dark' | 'wood' | 'marble' | 'linen';
-export type AppNavView = 'home' | 'templates' | 'studio' | 'bookshelf' | 'reader' | 'share';
+export type AppNavView = 'home' | 'templates' | 'studio' | 'bookshelf' | 'pricing' | 'reader' | 'share';
 
 export interface SavedBookRecord {
   id: string;

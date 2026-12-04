@@ -4,10 +4,11 @@ import { INITIAL_BOOK_PROJECT } from './constants/templates';
 import { FLIPBOOK_TEMPLATE_PRESETS } from './constants/presetTemplates';
 import { StudioSidebar } from './components/StudioSidebar';
 import { FlipbookPreview } from './components/FlipbookPreview';
-import { Header } from './components/Header';
+import { Header, MobileBottomNav } from './components/Header';
 import { HomePage } from './components/HomePage';
 import { TemplateGallery } from './components/TemplateGallery';
 import { MyBookshelf } from './components/MyBookshelf';
+import { PricingPage } from './components/PricingPage';
 import { LiveTemplatePreviewModal } from './components/LiveTemplatePreviewModal';
 import { ShareExportHub } from './components/ShareExportHub';
 import { ImageUploadModal } from './components/ImageUploadModal';
@@ -16,11 +17,12 @@ import { InstallAppModal } from './components/InstallAppModal';
 import { LicenseActivationModal } from './components/LicenseActivationModal';
 import { PageThumbnailStrip } from './components/PageThumbnailStrip';
 import { DedicatedReaderView } from './components/DedicatedReaderView';
-import { generateStandaloneFlipbookHtml, generateStandaloneFlipbookHtmlAsync } from './utils/exportHtml';
+import { generateStandaloneFlipbookHtmlAsync } from './utils/exportHtml';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { loadActiveBook, saveActiveBook, getLibrary } from './utils/bookStorage';
 import { loadBookFromIndexedDB, saveBookToIndexedDB } from './utils/indexedDbStorage';
-import { canExportHtml, recordExportHtml } from './utils/licenseManager';
+import { canExportHtml, recordExportHtml, canCreateBook, recordBookCreated } from './utils/licenseManager';
+import { PenTool, BookOpen as BookIcon } from 'lucide-react';
 
 export default function App() {
   // Initialize with last worked project from localStorage if exists
@@ -197,15 +199,19 @@ export default function App() {
       'Free online 3D Flipbook Maker (FlipApp 3D). Convert PDF catalogs, magazines, brochures, menus, and lookbooks into realistic 3D page-turning flipbooks with sound and standalone offline HTML export.';
 
     if (activeNavView === 'templates') {
-      pageTitle = '24+ Interactive 3D Flipbook Templates | Magazines, Menus & Catalogs — FlipApp 3D';
+      pageTitle = 'Interactive 3D Flipbook Templates | Magazines, Menus & Catalogs — FlipApp 3D';
       pageDesc =
-        'Browse 24+ ready-to-publish 3D flipbook templates including luxury magazines, fine-dining QR menus, product lookbooks, investor pitch decks, and storybooks.';
+        'Browse ready-to-publish 3D flipbook templates including luxury magazines, fine-dining QR menus, product lookbooks, investor pitch decks, and storybooks.';
     } else if (activeNavView === 'studio') {
       pageTitle = `${book.title || 'Untitled Book'} — 3D Flipbook Studio Editor | FlipApp 3D`;
       pageDesc =
         'Design interactive 3D digital publications with double-sided page physics, hardcover foil shaders, Web Audio paper sound, and 1-click standalone HTML5 export.';
     } else if (activeNavView === 'bookshelf') {
       pageTitle = 'My Saved 3D Bookshelf | FlipApp 3D Digital Publishing Studio';
+    } else if (activeNavView === 'pricing') {
+      pageTitle = 'Pricing & Lifetime License | FlipApp 3D Flipbook Maker';
+      pageDesc =
+        'Start with 1 free 3D book every month or unlock unlimited books, 150-page PDF conversion, and white-label HTML exports with a one-time license.';
     } else if (usecase === 'flipsnack-alternative') {
       pageTitle = 'Best Free Flipsnack & Issuu Alternative (Standalone HTML5, No Monthly Fee) | FlipApp 3D';
       pageDesc =
@@ -277,13 +283,19 @@ export default function App() {
     }
   };
 
-  // Load a template into the studio
+  // Load a template into the studio (respects 1 free book / month rule)
   const handleSelectTemplate = (selectedProject: BookProject) => {
-    // Deep clone to allow independent edits
+    const createCheck = canCreateBook();
+    if (!createCheck.allowed) {
+      setIsLicenseModalOpen(true);
+      return;
+    }
+
     const cloned: BookProject = {
       ...JSON.parse(JSON.stringify(selectedProject)),
-      id: `book-${Date.now()}`, // Fresh ID so it becomes user's own draft
+      id: `book-${Date.now()}`,
     };
+    recordBookCreated();
     resetBookProject(cloned);
     saveActiveBook(cloned);
     setLibraryCount(getLibrary().length);
@@ -291,7 +303,7 @@ export default function App() {
     setActiveNavView('studio');
   };
 
-  // Load an existing draft from user's bookshelf
+  // Load an existing draft from user's bookshelf (always free to re-open)
   const handleOpenBookFromShelf = (shelfBook: BookProject) => {
     resetBookProject(shelfBook);
     saveActiveBook(shelfBook);
@@ -299,8 +311,14 @@ export default function App() {
     setActiveNavView('studio');
   };
 
-  // Create a clean blank book project
+  // Create a clean blank book project (respects 1 free book / month rule)
   const handleCreateBlank = () => {
+    const createCheck = canCreateBook();
+    if (!createCheck.allowed) {
+      setIsLicenseModalOpen(true);
+      return;
+    }
+    recordBookCreated();
     const blankBook: BookProject = {
       id: `book-${Date.now()}`,
       title: 'UNTITLED PUBLICATION',
@@ -378,25 +396,7 @@ export default function App() {
   };
 
   // Batch Image upload -> Append as new pages
-  const handleAddPagesFromImages = (
-    imagePages: { url: string; title: string; caption?: string }[]
-  ) => {
-    const newPages: PageContent[] = imagePages.map((img, idx) => ({
-      id: `p-uploaded-${Date.now()}-${idx}`,
-      template: 'image-showcase',
-      title: img.title || `Gallery Page ${idx + 1}`,
-      imageUrl: img.url,
-      imageCaption: img.caption || '',
-      blocks: [
-        {
-          id: `b-uploaded-img-${Date.now()}-${idx}`,
-          type: 'image-block',
-          imageUrl: img.url,
-          imageCaption: img.caption || '',
-        },
-      ],
-    }));
-
+  const handleAddPagesFromImages = (newPages: PageContent[]) => {
     setBook((prev) => {
       // Insert right before back cover if back cover exists
       const pages = [...prev.pages];
@@ -506,10 +506,9 @@ export default function App() {
   };
 
   return (
-    <div className="w-screen h-screen h-[100dvh] flex flex-col bg-slate-100 overflow-hidden font-sans select-none text-slate-800">
-      {/* Top Pro Studio Header */}
+    <div className="w-screen h-screen h-[100dvh] flex flex-col bg-[#F8FAFC] overflow-hidden font-sans select-none text-slate-800">
+      {/* Top Minimal Flutter-Style Header */}
       <Header
-        book={book}
         activeNavView={activeNavView}
         setActiveNavView={(view) => {
           setActiveNavView(view);
@@ -517,29 +516,20 @@ export default function App() {
             setLibraryCount(getLibrary().length);
           }
         }}
-        isMobilePreviewMode={isMobilePreviewMode}
-        setIsMobilePreviewMode={setIsMobilePreviewMode}
-        mobileViewTab={mobileViewTab}
-        setMobileViewTab={setMobileViewTab}
         onOpenShareModal={() => setIsShareModalOpen(true)}
-        onExportHtml={handleExportHtml}
-        onOpenInstallModal={() => setIsInstallModalOpen(true)}
         onOpenPdfModal={() => setIsPdfModalOpen(true)}
         onOpenLicenseModal={() => setIsLicenseModalOpen(true)}
-        isInstallable={isInstallable}
-        isInstalled={isInstalled}
         libraryCount={libraryCount}
-        activePageIndex={activePageIndex}
       />
 
       {/* Main View Router */}
       {activeNavView === 'home' && (
-        /* 1. Dedicated 3D Digital Flipbook Home Page */
         <div className="flex-1 overflow-hidden">
           <HomePage
             onStartCreating={() => setActiveNavView('studio')}
             onOpenTemplates={() => setActiveNavView('templates')}
             onOpenBookshelf={() => setActiveNavView('bookshelf')}
+            onOpenPricing={() => setActiveNavView('pricing')}
             onSelectTemplate={handleSelectTemplate}
             onPreviewTemplate={(tpl) => setPreviewingTemplate(tpl)}
             onOpenUploadModal={() => setIsUploadModalOpen(true)}
@@ -551,7 +541,6 @@ export default function App() {
       )}
 
       {activeNavView === 'templates' && (
-        /* 2. Templates Gallery (FlipApp Pro Gallery) */
         <div className="flex-1 overflow-hidden">
           <TemplateGallery
             onSelectTemplate={handleSelectTemplate}
@@ -564,7 +553,6 @@ export default function App() {
       )}
 
       {activeNavView === 'bookshelf' && (
-        /* 3. My Bookshelf / Saved Drafts Manager */
         <div className="flex-1 overflow-hidden">
           <MyBookshelf
             onOpenBook={handleOpenBookFromShelf}
@@ -576,19 +564,53 @@ export default function App() {
         </div>
       )}
 
+      {activeNavView === 'pricing' && (
+        <div className="flex-1 overflow-hidden">
+          <PricingPage
+            onStartCreating={() => setActiveNavView('studio')}
+            onOpenPdfModal={() => setIsPdfModalOpen(true)}
+          />
+        </div>
+      )}
+
       {activeNavView === 'studio' && (
-        /* 4. Studio Editor & 3D Interactive Stage */
-        <div className="flex-1 flex flex-col overflow-hidden relative bg-slate-100">
+        <div className="flex-1 flex flex-col overflow-hidden relative bg-[#F1F5F9] pb-16 md:pb-0">
+          {/* Mobile Edit / 3D Book Toggle Bar */}
+          <div className="lg:hidden px-3 py-2 bg-white border-b border-slate-200/80 flex items-center justify-center shrink-0">
+            <div className="grid grid-cols-2 w-full max-w-xs bg-slate-100 p-0.5 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setMobileViewTab('editor')}
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  mobileViewTab === 'editor'
+                    ? 'bg-white text-slate-950 shadow-xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                <PenTool className="w-3.5 h-3.5" />
+                <span>Edit ({activePageIndex + 1}/{book.pages.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileViewTab('preview')}
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  mobileViewTab === 'preview'
+                    ? 'bg-white text-emerald-800 shadow-xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                <BookIcon className="w-3.5 h-3.5" />
+                <span>3D View</span>
+              </button>
+            </div>
+          </div>
+
           <div className="flex-1 flex overflow-hidden relative">
-            {/* Left Sidebar: Block Editor & Book Config */}
+            {/* Compact Flutter-Style Inspector Sidebar */}
             <aside
               className={`
-                w-full lg:w-[420px] xl:w-[440px] shrink-0 h-full z-20 transition-all duration-200
-                ${
-                  mobileViewTab === 'editor'
-                    ? 'block'
-                    : 'hidden lg:block'
-                }
+                w-full lg:w-[340px] xl:w-[360px] shrink-0 h-full z-20 transition-all duration-200
+                ${mobileViewTab === 'editor' ? 'block' : 'hidden lg:block'}
               `}
             >
               <StudioSidebar
@@ -606,15 +628,11 @@ export default function App() {
               />
             </aside>
 
-            {/* Right Stage: Live 3D Interactive Flipbook */}
+            {/* Primary 3D Canvas Stage (80% Canvas Space) */}
             <main
               className={`
                 flex-1 h-full relative overflow-hidden flex flex-col
-                ${
-                  mobileViewTab === 'preview'
-                    ? 'flex'
-                    : 'hidden lg:flex'
-                }
+                ${mobileViewTab === 'preview' ? 'flex' : 'hidden lg:flex'}
               `}
             >
               <div className="flex-1 relative overflow-hidden">
@@ -623,10 +641,12 @@ export default function App() {
                   activePageIndex={activePageIndex}
                   onPageSelect={setActivePageIndex}
                   isMobilePreviewMode={isMobilePreviewMode}
+                  onTogglePreviewMode={() => setIsMobilePreviewMode((v) => !v)}
+                  onOpenReader={() => setActiveNavView('reader')}
                 />
               </div>
 
-              {/* Bottom Visual Page Thumbnail Ribbon */}
+              {/* Compact Page Thumbnail Strip */}
               <PageThumbnailStrip
                 book={book}
                 activePageIndex={activePageIndex}
@@ -641,7 +661,6 @@ export default function App() {
       )}
 
       {activeNavView === 'reader' && (
-        /* 5. Dedicated Fullscreen 3D Flipbook Reader */
         <div className="flex-1 overflow-hidden fixed inset-0 z-40">
           <DedicatedReaderView
             book={book}
@@ -652,6 +671,17 @@ export default function App() {
           />
         </div>
       )}
+
+      {/* Mobile Flutter Bottom Navigation Bar */}
+      <MobileBottomNav
+        activeNavView={activeNavView}
+        setActiveNavView={(view) => {
+          setActiveNavView(view);
+          if (view === 'bookshelf') {
+            setLibraryCount(getLibrary().length);
+          }
+        }}
+      />
 
       {/* Modals */}
       <LiveTemplatePreviewModal

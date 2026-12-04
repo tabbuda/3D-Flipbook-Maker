@@ -36,7 +36,7 @@ import {
   Info,
   Crown,
 } from 'lucide-react';
-import { getLicenseInfo, getPlanLimits, onLicenseChange } from '../utils/licenseManager';
+import { getLicenseInfo, getPlanLimits, onLicenseChange, canCreateBook, recordBookCreated } from '../utils/licenseManager';
 
 interface MyBookshelfProps {
   onOpenBook: (book: BookProject) => void;
@@ -126,8 +126,15 @@ export const MyBookshelf: React.FC<MyBookshelfProps> = ({
 
   const handleDuplicate = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    const bookCheck = canCreateBook();
+    if (!bookCheck.allowed) {
+      showNotify('error', bookCheck.reason || 'Monthly free limit reached.');
+      if (onOpenLicenseModal) onOpenLicenseModal();
+      return;
+    }
     const cloned = duplicateBook(id);
     if (cloned) {
+      recordBookCreated();
       refreshLibrary();
       showNotify('success', `Created copy of "${cloned.title}"!`);
     }
@@ -158,10 +165,12 @@ export const MyBookshelf: React.FC<MyBookshelfProps> = ({
   });
 
   const handleCreateNewBookClick = () => {
-    if (!isPro && books.length >= limits.maxBooks) {
+    const bookCheck = canCreateBook();
+    if (!isPro && !bookCheck.allowed) {
       showNotify(
         'error',
-        `Free Starter Plan allows up to ${limits.maxBooks} active books. Please delete an older book draft or upgrade to Pro.`
+        bookCheck.reason ||
+          `Free Monthly Plan allows ${limits.maxBooksPerMonth} new book per month. Upgrade to Pro Lifetime for unlimited books.`
       );
       if (onOpenLicenseModal) onOpenLicenseModal();
       return;
@@ -170,7 +179,7 @@ export const MyBookshelf: React.FC<MyBookshelfProps> = ({
   };
 
   return (
-    <div className="w-full h-full overflow-y-auto bg-slate-100 text-slate-800 p-4 sm:p-6 lg:p-8 selection:bg-emerald-600 selection:text-white">
+    <div className="w-full h-full overflow-y-auto bg-[#F8FAFC] text-slate-800 p-4 sm:p-6 lg:p-8 pb-24 md:pb-12 selection:bg-emerald-600 selection:text-white">
       <div className="max-w-6xl mx-auto space-y-6 sm:space-y-8">
         
         {/* Toast Notification */}
@@ -305,13 +314,13 @@ export const MyBookshelf: React.FC<MyBookshelfProps> = ({
               <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-xs text-amber-950">Free Starter Tier</span>
+                  <span className="font-bold text-xs text-amber-950">Free Monthly Plan</span>
                   <span className="px-1.5 py-0.2 bg-amber-200 text-amber-900 text-[10px] font-mono font-bold rounded">
-                    {books.length} / {limits.maxBooks} Books Used
+                    {canCreateBook().count} / {limits.maxBooksPerMonth} Book This Month
                   </span>
                 </div>
                 <p className="text-[11px] text-amber-800 mt-0.5">
-                  Free Starter lets you save up to {limits.maxBooks} projects locally. Upgrade to Pro for unlimited books & 150-page PDF conversions.
+                  Free plan lets you create 1 new book per month (resets {canCreateBook().resetLabel}). Upgrade to Pro Lifetime ($19) for unlimited books!
                 </p>
               </div>
             </div>

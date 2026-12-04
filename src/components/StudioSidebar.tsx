@@ -435,21 +435,16 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
   };
 
   return (
-    <div className="w-full h-full flex flex-col bg-white border-r border-slate-200/90 text-slate-800 overflow-hidden select-none">
+    <div className="w-full h-full flex flex-col bg-white border-r border-slate-200/80 text-slate-800 overflow-hidden select-none">
       {/* Studio Sidebar Header */}
-      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-[#FAFAFA] gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-md bg-slate-950 flex items-center justify-center text-emerald-400 shrink-0">
-            <BookOpen className="w-3.5 h-3.5" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-xs sm:text-sm font-bold text-slate-950 leading-tight truncate">
-              {book.title || 'Untitled Publication'}
-            </h2>
-            <p className="text-[10px] font-mono-code text-slate-500 truncate">
-              {book.pages.length} Pages · Studio Editor
-            </p>
-          </div>
+      <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-[#F8FAFC] gap-2">
+        <div className="min-w-0">
+          <h2 className="text-xs sm:text-sm font-bold text-slate-950 leading-tight truncate">
+            {book.title || 'Untitled Book'}
+          </h2>
+          <p className="text-[11px] text-slate-500 truncate tabular-nums">
+            {book.pages.length} Pages · Page {activePageIndex + 1}
+          </p>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

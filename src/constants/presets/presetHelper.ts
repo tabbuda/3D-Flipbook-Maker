@@ -150,7 +150,9 @@ export function build20PageBookProject(config: PresetConfig): BookProject {
   const customToc = rawToc?.map((item, idx) => ({
     id: item.id || `toc-${idx + 1}`,
     title: item.title,
-    description: item.description || (item.page ? `Page ${item.page}` : `Page ${idx * 2 + 2}`),
+    description:
+      item.description ||
+      ('page' in item && item.page ? `Page ${item.page}` : `Page ${idx * 2 + 2}`),
   }));
   pages.push({
     id: `${config.id}-p1-toc`,

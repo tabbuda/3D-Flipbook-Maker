@@ -1,5 +1,5 @@
 // SaaS Plan & License Key Manager
-// Handles Free vs Pro Lifetime (AppSumo) feature gating with 0 server costs.
+// Handles Free Monthly Allowance (1 Book / Month) vs Pro Lifetime with 0 server costs.
 
 export type PlanTier = 'free' | 'pro';
 
@@ -13,6 +13,7 @@ export interface LicenseInfo {
 
 export interface PlanLimits {
   maxBooks: number;
+  maxBooksPerMonth: number;
   maxPdfPages: number;
   maxPdfImports: number;
   maxExports: number;
@@ -23,24 +24,44 @@ export interface PlanLimits {
 }
 
 const STORAGE_KEY = 'flipbook_saas_license_v1';
-const FREE_USAGE_KEY = 'flipbook_free_usage_tracker_v1';
+const FREE_USAGE_KEY = 'flipbook_free_usage_tracker_v2';
 const LICENSE_EVENT = 'flipbook_license_updated';
 const USAGE_EVENT = 'flipbook_usage_updated';
 
 export interface FreeUsageStats {
+  periodMonth: string; // e.g. '2026-12'
+  booksCreatedCount: number;
   pdfImportsCount: number;
   exportsCount: number;
+  maxFreeBooksPerMonth: number;
   maxFreePdfImports: number;
   maxFreeExports: number;
 }
 
+export function getCurrentPeriodMonth(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export function getNextMonthResetLabel(): string {
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  return next.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 /**
- * Get current free tier usage statistics
+ * Get current monthly free tier usage statistics (auto-resets every calendar month)
  */
 export function getFreeUsageStats(): FreeUsageStats {
+  const currentMonth = getCurrentPeriodMonth();
   const defaultStats: FreeUsageStats = {
+    periodMonth: currentMonth,
+    booksCreatedCount: 0,
     pdfImportsCount: 0,
     exportsCount: 0,
+    maxFreeBooksPerMonth: 1,
     maxFreePdfImports: 1,
     maxFreeExports: 1,
   };
@@ -51,26 +72,95 @@ export function getFreeUsageStats(): FreeUsageStats {
     const raw = localStorage.getItem(FREE_USAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return {
-        ...defaultStats,
-        pdfImportsCount: typeof parsed.pdfImportsCount === 'number' ? parsed.pdfImportsCount : 0,
-        exportsCount: typeof parsed.exportsCount === 'number' ? parsed.exportsCount : 0,
-      };
+      // Automatically reset when a new calendar month begins
+      if (parsed.periodMonth === currentMonth) {
+        return {
+          ...defaultStats,
+          periodMonth: currentMonth,
+          booksCreatedCount: typeof parsed.booksCreatedCount === 'number' ? parsed.booksCreatedCount : 0,
+          pdfImportsCount: typeof parsed.pdfImportsCount === 'number' ? parsed.pdfImportsCount : 0,
+          exportsCount: typeof parsed.exportsCount === 'number' ? parsed.exportsCount : 0,
+        };
+      } else {
+        localStorage.setItem(FREE_USAGE_KEY, JSON.stringify(defaultStats));
+      }
     }
-  } catch (e) {
+  } catch {
     // fallback
   }
 
   return defaultStats;
 }
 
+function saveUsageStats(stats: FreeUsageStats): void {
+  try {
+    localStorage.setItem(FREE_USAGE_KEY, JSON.stringify(stats));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(USAGE_EVENT, { detail: stats }));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 /**
- * Checks if PDF import is allowed under the current plan
+ * Checks if creating a new book (from template, blank, or PDF) is allowed this month
  */
-export function canImportPdf(): { allowed: boolean; count: number; max: number; reason?: string } {
+export function canCreateBook(): {
+  allowed: boolean;
+  count: number;
+  max: number;
+  resetLabel: string;
+  reason?: string;
+} {
   const license = getLicenseInfo();
+  const resetLabel = getNextMonthResetLabel();
   if (license.tier === 'pro') {
-    return { allowed: true, count: 0, max: 9999 };
+    return { allowed: true, count: 0, max: 9999, resetLabel };
+  }
+  const stats = getFreeUsageStats();
+  if (stats.booksCreatedCount >= stats.maxFreeBooksPerMonth) {
+    return {
+      allowed: false,
+      count: stats.booksCreatedCount,
+      max: stats.maxFreeBooksPerMonth,
+      resetLabel,
+      reason: `Free Starter limit reached: You can create 1 free book per month (resets ${resetLabel}). Upgrade to Pro Lifetime for unlimited books.`,
+    };
+  }
+  return {
+    allowed: true,
+    count: stats.booksCreatedCount,
+    max: stats.maxFreeBooksPerMonth,
+    resetLabel,
+  };
+}
+
+/**
+ * Records a new book creation for monthly free tier tracking
+ */
+export function recordBookCreated(): void {
+  const license = getLicenseInfo();
+  if (license.tier === 'pro') return;
+  const stats = getFreeUsageStats();
+  stats.booksCreatedCount += 1;
+  saveUsageStats(stats);
+}
+
+/**
+ * Checks if PDF import is allowed under the current monthly plan
+ */
+export function canImportPdf(): {
+  allowed: boolean;
+  count: number;
+  max: number;
+  resetLabel: string;
+  reason?: string;
+} {
+  const license = getLicenseInfo();
+  const resetLabel = getNextMonthResetLabel();
+  if (license.tier === 'pro') {
+    return { allowed: true, count: 0, max: 9999, resetLabel };
   }
   const stats = getFreeUsageStats();
   if (stats.pdfImportsCount >= stats.maxFreePdfImports) {
@@ -78,35 +168,41 @@ export function canImportPdf(): { allowed: boolean; count: number; max: number; 
       allowed: false,
       count: stats.pdfImportsCount,
       max: stats.maxFreePdfImports,
-      reason: 'Free Starter plan limit reached: You have used your 1 free PDF import. Upgrade to Pro for unlimited PDF conversions.',
+      resetLabel,
+      reason: `Monthly free limit reached: 1 PDF import per month (resets ${resetLabel}). Upgrade to Pro Lifetime for unlimited conversions.`,
     };
   }
-  return { allowed: true, count: stats.pdfImportsCount, max: stats.maxFreePdfImports };
+  return { allowed: true, count: stats.pdfImportsCount, max: stats.maxFreePdfImports, resetLabel };
 }
 
 /**
- * Records a successful PDF import for free tier tracking
+ * Records a successful PDF import for monthly free tier tracking
  */
 export function recordPdfImport(): void {
   const license = getLicenseInfo();
   if (license.tier === 'pro') return;
   const stats = getFreeUsageStats();
   stats.pdfImportsCount += 1;
-  try {
-    localStorage.setItem(FREE_USAGE_KEY, JSON.stringify(stats));
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(USAGE_EVENT, { detail: stats }));
-    }
-  } catch (e) {}
+  if (stats.booksCreatedCount < 1) {
+    stats.booksCreatedCount = 1;
+  }
+  saveUsageStats(stats);
 }
 
 /**
- * Checks if HTML export is allowed under the current plan
+ * Checks if HTML/PDF export is allowed under the current monthly plan
  */
-export function canExportHtml(): { allowed: boolean; count: number; max: number; reason?: string } {
+export function canExportHtml(): {
+  allowed: boolean;
+  count: number;
+  max: number;
+  resetLabel: string;
+  reason?: string;
+} {
   const license = getLicenseInfo();
+  const resetLabel = getNextMonthResetLabel();
   if (license.tier === 'pro') {
-    return { allowed: true, count: 0, max: 9999 };
+    return { allowed: true, count: 0, max: 9999, resetLabel };
   }
   const stats = getFreeUsageStats();
   if (stats.exportsCount >= stats.maxFreeExports) {
@@ -114,26 +210,22 @@ export function canExportHtml(): { allowed: boolean; count: number; max: number;
       allowed: false,
       count: stats.exportsCount,
       max: stats.maxFreeExports,
-      reason: 'Free Starter plan limit reached: You have already used your 1 free book export (HTML or PDF). Upgrade to Pro for unlimited white-label exports.',
+      resetLabel,
+      reason: `Monthly free limit reached: 1 export per month (resets ${resetLabel}). Upgrade to Pro Lifetime for unlimited white-label exports.`,
     };
   }
-  return { allowed: true, count: stats.exportsCount, max: stats.maxFreeExports };
+  return { allowed: true, count: stats.exportsCount, max: stats.maxFreeExports, resetLabel };
 }
 
 /**
- * Records an HTML or PDF export for free tier tracking
+ * Records an HTML or PDF export for monthly free tier tracking
  */
 export function recordExportHtml(): void {
   const license = getLicenseInfo();
   if (license.tier === 'pro') return;
   const stats = getFreeUsageStats();
   stats.exportsCount += 1;
-  try {
-    localStorage.setItem(FREE_USAGE_KEY, JSON.stringify(stats));
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(USAGE_EVENT, { detail: stats }));
-    }
-  } catch (e) {}
+  saveUsageStats(stats);
 }
 
 /**
@@ -173,7 +265,12 @@ export const GUMROAD_PRODUCT_PERMALINK = '3d-flipbook-pro';
 /**
  * Validates whether a key is the Secret Owner Key, a valid Gumroad UUID key, or an AppSumo voucher
  */
-export function validateLicenseFormat(rawKey: string): { isValid: boolean; source: 'appsumo' | 'direct' | 'promo'; cleanKey: string; errorReason?: string } {
+export function validateLicenseFormat(rawKey: string): {
+  isValid: boolean;
+  source: 'appsumo' | 'direct' | 'promo';
+  cleanKey: string;
+  errorReason?: string;
+} {
   const cleanKey = rawKey.trim().toUpperCase();
 
   if (!cleanKey) {
@@ -189,15 +286,12 @@ export function validateLicenseFormat(rawKey: string): { isValid: boolean; sourc
     };
   }
 
-  // 1. Check Secret Owner Key & VIP codes
   if (RECOGNIZED_VIP_CODES.includes(cleanKey)) {
     return { isValid: true, source: 'promo', cleanKey };
   }
 
-  // 2. Standard Gumroad hexadecimal UUID license format (8-4-4-4-12 hex digits)
   const hexUuidPattern = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
   if (hexUuidPattern.test(cleanKey)) {
-    // Reject low-entropy fake keys (e.g. fewer than 6 unique characters)
     const uniqueChars = new Set(cleanKey.replace(/-/g, '').split('')).size;
     if (uniqueChars < 6) {
       return {
@@ -210,7 +304,6 @@ export function validateLicenseFormat(rawKey: string): { isValid: boolean; sourc
     return { isValid: true, source: 'direct', cleanKey };
   }
 
-  // 3. Gumroad 4-segment hexadecimal license format (e.g., XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX)
   const gumroadFourSegment = /^[0-9A-F]{8}(-[0-9A-F]{8}){3}$/;
   if (gumroadFourSegment.test(cleanKey)) {
     const uniqueChars = new Set(cleanKey.replace(/-/g, '').split('')).size;
@@ -225,7 +318,6 @@ export function validateLicenseFormat(rawKey: string): { isValid: boolean; sourc
     return { isValid: true, source: 'direct', cleanKey };
   }
 
-  // 4. Check AppSumo Prefix code (AS-XXXX-XXXX-XXXX)
   if (/^AS-[A-Z0-9]{4,8}(-[A-Z0-9]{4,8}){2,3}$/.test(cleanKey)) {
     return { isValid: true, source: 'appsumo', cleanKey };
   }
@@ -240,7 +332,7 @@ export function validateLicenseFormat(rawKey: string): { isValid: boolean; sourc
 
 /**
  * Verifies a license key against Gumroad's Official License Verification API
- * while always allowing the Secret Owner Key (TABREJ-OWNER-9999) immediately.
+ * while always allowing the Secret Owner Key immediately.
  */
 export async function verifyAndActivateLicenseAsync(
   rawKey: string
@@ -253,12 +345,10 @@ export async function verifyAndActivateLicenseAsync(
     };
   }
 
-  // Secret Owner Key & VIP codes bypass remote API check immediately
   if (RECOGNIZED_VIP_CODES.includes(check.cleanKey)) {
     return activateLicense(check.cleanKey);
   }
 
-  // Verify with Gumroad v2 License API
   try {
     const response = await fetch('https://api.gumroad.com/v2/licenses/verify', {
       method: 'POST',
@@ -284,15 +374,14 @@ export async function verifyAndActivateLicenseAsync(
       return activateLicense(check.cleanKey);
     }
 
-    // If Gumroad explicitly says the license key does not exist for a live product
     if (data && data.success === false && data.message && !data.message.toLowerCase().includes('product')) {
       return {
         success: false,
         message: 'License key not found on Gumroad. Please check your purchase receipt or buy a Pro Lifetime key.',
       };
     }
-  } catch (networkErr) {
-    // Offline fallback if browser blocks third-party call or user is offline
+  } catch {
+    // Offline fallback if browser blocks third-party call
   }
 
   return activateLicense(check.cleanKey);
@@ -326,7 +415,7 @@ export function getLicenseInfo(): LicenseInfo {
         source: parsed.source || 'direct',
       };
     }
-  } catch (e) {
+  } catch {
     // Fallback to free if corrupted
   }
 
@@ -361,14 +450,13 @@ export function activateLicense(rawKey: string): { success: boolean; message: st
 
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(info));
-    // Dispatch event for instant reactive UI updates
     window.dispatchEvent(new CustomEvent(LICENSE_EVENT, { detail: info }));
     return {
       success: true,
       message: `Congratulations! ${info.planName} successfully activated.`,
       info,
     };
-  } catch (err: any) {
+  } catch {
     return {
       success: false,
       message: 'Could not save license locally. Please check browser storage settings.',
@@ -398,9 +486,10 @@ export function getPlanLimits(tier?: PlanTier): PlanLimits {
   if (currentTier === 'pro') {
     return {
       maxBooks: 9999,
-      maxPdfPages: 150, // Optimal for browser canvas memory
-      maxPdfImports: 9999, // Unlimited
-      maxExports: 9999, // Unlimited
+      maxBooksPerMonth: 9999,
+      maxPdfPages: 150,
+      maxPdfImports: 9999,
+      maxExports: 9999,
       hasWatermark: false,
       whitelabelExport: true,
       highResExport: true,
@@ -409,10 +498,11 @@ export function getPlanLimits(tier?: PlanTier): PlanLimits {
   }
 
   return {
-    maxBooks: 3,
-    maxPdfPages: 15, // Free tier limit to protect memory and drive conversions
-    maxPdfImports: 1, // Only 1 free PDF import
-    maxExports: 1, // Only 1 free HTML export
+    maxBooks: 1,
+    maxBooksPerMonth: 1,
+    maxPdfPages: 15,
+    maxPdfImports: 1,
+    maxExports: 1,
     hasWatermark: true,
     whitelabelExport: false,
     highResExport: false,

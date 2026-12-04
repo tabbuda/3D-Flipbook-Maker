@@ -229,14 +229,14 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
               </div>
 
               <div className="space-y-2">
-                <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold uppercase tracking-wider">
-                  Free Starter Limit: 1/1 PDF Imports Used
+                <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold uppercase tracking-wider">
+                  Monthly Free Limit: 1/1 PDF Used
                 </span>
                 <h3 className="text-xl sm:text-2xl font-black text-slate-900">
-                  Free PDF Conversion Limit Reached
+                  Monthly PDF Import Limit Reached
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-                  The Free Starter plan allows converting <strong>1 PDF</strong>. You have already used your 1 free conversion. Upgrade to Pro Lifetime to convert unlimited PDF documents, up to 150 pages per file, with 100% white-label exports!
+                  The Free Monthly plan includes <strong>1 free book &amp; PDF import per month</strong> (next reset: <strong>{importStatus.resetLabel}</strong>). Upgrade to Pro Lifetime ($19 once) for unlimited PDFs up to 150 pages!
                 </p>
               </div>
 
@@ -248,7 +248,7 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
                   className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-emerald-600 hover:from-amber-400 hover:to-emerald-500 text-slate-950 font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 group cursor-pointer"
                 >
                   <Crown className="w-4 h-4 text-slate-950" />
-                  <span>Get Unlimited PDF Imports ($29)</span>
+                  <span>Get Pro Lifetime ($19)</span>
                   <ExternalLink className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                 </a>
 
@@ -273,7 +273,7 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
                 <div className="p-3 px-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between text-xs font-medium">
                   <div className="flex items-center gap-2">
                     <Zap className="w-4 h-4 text-amber-500" />
-                    <span>Free Starter Plan: <strong>0 of 1 PDF Import Used</strong> (1 Free Conversion Available)</span>
+                    <span>Free Monthly Plan: <strong>{importStatus.count} of 1 PDF Import Used</strong> (Resets {importStatus.resetLabel})</span>
                   </div>
                   {onOpenLicenseModal && (
                     <button

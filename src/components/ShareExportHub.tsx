@@ -216,21 +216,18 @@ export const ShareExportHub: React.FC<ShareExportHubProps> = ({
                 <div className="p-5 sm:p-6 rounded-2xl bg-amber-50/90 border-2 border-amber-300 relative overflow-hidden space-y-4 shadow-sm">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-200 text-amber-900 uppercase">
-                        LIMIT REACHED
-                      </span>
                       <h4 className="text-sm sm:text-base font-bold text-slate-900">
-                        1 of 1 Free HTML Export Used
+                        Monthly Limit Reached (1/1 Export Used)
                       </h4>
                     </div>
-                    <span className="text-xs text-amber-900 font-bold bg-amber-100 px-2.5 py-1 rounded-md border border-amber-300 self-start sm:self-auto">
-                      Free Plan Limit Reached
+                    <span className="text-xs text-amber-900 font-bold self-start sm:self-auto">
+                      Resets {exportStatus.resetLabel}
                     </span>
                   </div>
 
                   <p className="text-xs sm:text-sm text-slate-700 leading-relaxed max-w-xl">
-                    You have already downloaded your <strong>1 free standalone HTML export</strong>. Upgrade to{' '}
-                    <strong>Pro Lifetime ($29)</strong> to download unlimited self-contained 3D flipbooks, 100% white-label with zero watermarks!
+                    Free Monthly plans include <strong>1 book export per month</strong> (next reset: <strong>{exportStatus.resetLabel}</strong>). Upgrade to{' '}
+                    <strong>Pro Lifetime ($19 once)</strong> for unlimited white-label HTML &amp; PDF exports!
                   </p>
 
                   <div className="pt-2 flex flex-col sm:flex-row items-start sm:items-center gap-3">
@@ -241,7 +238,7 @@ export const ShareExportHub: React.FC<ShareExportHubProps> = ({
                       className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-emerald-600 hover:from-amber-400 hover:to-emerald-500 text-slate-950 font-black text-sm shadow-md transition-all cursor-pointer group"
                     >
                       <Crown className="w-4 h-4 text-slate-950" />
-                      <span>Unlock Unlimited Exports ($29)</span>
+                      <span>Unlock Unlimited Exports ($19)</span>
                       <ExternalLink className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                     </a>
 
@@ -281,7 +278,7 @@ export const ShareExportHub: React.FC<ShareExportHubProps> = ({
                       <div className="flex items-center gap-1.5">
                         <Crown className="w-3.5 h-3.5 text-amber-600" />
                         <span>
-                          Free Starter: <strong>0 of 1 Export Used</strong> (1 Free Download Available)
+                          Free Monthly Plan: <strong>{exportStatus.count} of 1 Export Used</strong> (Resets {exportStatus.resetLabel})
                         </span>
                       </div>
                       {onOpenLicenseModal && (

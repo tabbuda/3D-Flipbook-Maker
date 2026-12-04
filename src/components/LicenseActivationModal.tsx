@@ -238,9 +238,9 @@ export const LicenseActivationModal: React.FC<LicenseActivationModalProps> = ({
 
             <div className="divide-y divide-slate-100 text-xs">
               <div className="px-4 py-2.5 flex items-center justify-between">
-                <span className="text-slate-700 font-medium">Active Bookshelf Projects</span>
+                <span className="text-slate-700 font-medium">New Books Created</span>
                 <div className="flex items-center gap-4">
-                  <span className="w-16 text-center text-slate-500 font-mono">Up to 3</span>
+                  <span className="w-20 text-center text-amber-700 font-bold font-mono">1 / Month</span>
                   <span className="w-24 text-center text-emerald-700 font-bold font-mono">Unlimited ∞</span>
                 </div>
               </div>
@@ -248,7 +248,7 @@ export const LicenseActivationModal: React.FC<LicenseActivationModalProps> = ({
               <div className="px-4 py-2.5 flex items-center justify-between bg-slate-50/50">
                 <span className="text-slate-700 font-medium">PDF Document Imports</span>
                 <div className="flex items-center gap-4">
-                  <span className="w-16 text-center text-amber-700 font-bold font-mono">1 PDF Only</span>
+                  <span className="w-20 text-center text-amber-700 font-bold font-mono">1 / Month</span>
                   <span className="w-24 text-center text-emerald-700 font-bold font-mono">Unlimited ∞</span>
                 </div>
               </div>
@@ -256,15 +256,15 @@ export const LicenseActivationModal: React.FC<LicenseActivationModalProps> = ({
               <div className="px-4 py-2.5 flex items-center justify-between">
                 <span className="text-slate-700 font-medium">Pages Per PDF File</span>
                 <div className="flex items-center gap-4">
-                  <span className="w-16 text-center text-slate-500 font-mono">15 Pages</span>
+                  <span className="w-20 text-center text-slate-500 font-mono">15 Pages</span>
                   <span className="w-24 text-center text-emerald-700 font-bold font-mono">150 Pages</span>
                 </div>
               </div>
 
               <div className="px-4 py-2.5 flex items-center justify-between bg-slate-50/50">
-                <span className="text-slate-700 font-medium">Book Exports (.HTML & Vector .PDF)</span>
+                <span className="text-slate-700 font-medium">Book Exports (.HTML &amp; Vector .PDF)</span>
                 <div className="flex items-center gap-4">
-                  <span className="w-16 text-center text-amber-700 font-bold font-mono">1 Export Only</span>
+                  <span className="w-20 text-center text-amber-700 font-bold font-mono">1 / Month</span>
                   <span className="w-24 text-center text-emerald-700 font-bold font-mono">Unlimited ∞</span>
                 </div>
               </div>
