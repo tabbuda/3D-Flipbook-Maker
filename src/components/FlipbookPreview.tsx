@@ -3,7 +3,7 @@ import { PageFlip } from 'page-flip';
 import { BookProject, StageBackdrop } from '../types/flipbook';
 import { COVER_THEMES } from '../constants/templates';
 import { PageRenderer } from './PageRenderer';
-import { playPageTurnSound } from '../utils/audio';
+import { playPageTurnSound, warmUpAudio } from '../utils/audio';
 import {
   Volume2,
   VolumeX,
@@ -91,25 +91,42 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
   const backCurlCtrlRef = useRef<{
     triggerFlipPrev: (corner?: 'top' | 'bottom') => void;
     cancel: () => void;
+    finishIfActive: () => void;
   } | null>(null);
   const isMobileLayoutRef = useRef<boolean>(dims.isMobileLayout);
   isMobileLayoutRef.current = dims.isMobileLayout;
 
   // Dynamic page list:
   // On desktop: ensures Back Cover is always on the last even spread index (solo left page when closed)
-  // On mobile: uses original pages directly for 1-to-1 single-page portrait navigation
+  // On mobile: ensures a clean blank inside-back flyleaf sits right before the Back Cover so turning
+  //            past the blank page rotates the entire 3D book over onto the Back Cover
   const pages = useMemo(() => {
     const list = [...(book.pages || [])];
-    if (!dims.isMobileLayout) {
-      if (list.length > 1 && list.length % 2 !== 0) {
-        list.splice(list.length - 1, 0, {
-          id: 'p-inside-back-blank',
-          template: 'blank' as any,
-          title: '',
-          subtitle: '',
-          headerTag: '',
-          footerNote: '',
-        });
+    if (list.length > 1) {
+      if (!dims.isMobileLayout) {
+        if (list.length % 2 !== 0) {
+          list.splice(list.length - 1, 0, {
+            id: 'p-inside-back-blank',
+            template: 'blank' as any,
+            title: '',
+            subtitle: '',
+            headerTag: '',
+            footerNote: '',
+          });
+        }
+      } else {
+        const lastP = list[list.length - 1];
+        const prevP = list[list.length - 2];
+        if (lastP?.template === 'cover-back' && (prevP?.template as string) !== 'blank') {
+          list.splice(list.length - 1, 0, {
+            id: 'p-inside-back-blank',
+            template: 'blank' as any,
+            title: '',
+            subtitle: '',
+            headerTag: '',
+            footerNote: '',
+          });
+        }
       }
     }
     return list;
@@ -117,23 +134,27 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
 
   const totalPages = pages.length;
 
-  // Sound handler
-  const triggerAudio = useCallback(() => {
+  // Sound handler (links directly to page flip velocity)
+  const triggerAudio = useCallback((rapidSpeed?: number) => {
     if (soundEnabledRef.current) {
-      playPageTurnSound();
+      playPageTurnSound(rapidSpeed);
     }
   }, []);
 
-  // Turn forward action
+  // Turn forward action (supports rapid clicking without lag or dropped sound)
   const flipNext = useCallback(() => {
     const pf = pageFlipRef.current;
     if (!pf) return;
     const now = Date.now();
-    if (now - lastFlipTimeRef.current < 320) return;
+    const dt = now - lastFlipTimeRef.current;
+    if (dt < 75) return;
+
+    backCurlCtrlRef.current?.finishIfActive();
 
     if (currentPageIndexRef.current >= totalPages - 1) {
       if (isAutoPlaying) {
         lastFlipTimeRef.current = now;
+        triggerAudio(dt < 220 ? 1.25 : 1);
         pf.turnToPage(0);
         currentPageIndexRef.current = 0;
         setCurrentPageIndex(0);
@@ -143,7 +164,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     }
 
     lastFlipTimeRef.current = now;
-    triggerAudio();
+    triggerAudio(dt < 220 ? 1.25 : 1);
     pf.flipNext('bottom');
   }, [totalPages, triggerAudio, isAutoPlaying]);
 
@@ -159,11 +180,12 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     const pf = pageFlipRef.current;
     if (!pf) return;
     const now = Date.now();
-    if (now - lastFlipTimeRef.current < 320) return;
+    const dt = now - lastFlipTimeRef.current;
+    if (dt < 75) return;
     if (currentPageIndexRef.current <= 0) return;
 
     lastFlipTimeRef.current = now;
-    triggerAudio();
+    triggerAudio(dt < 220 ? 1.25 : 1);
     pf.flipPrev('bottom');
   }, [triggerAudio]);
 
@@ -210,7 +232,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
 
     let targetIdx = activePageIndex;
     const actualTotal = book.pages?.length || totalPages;
-    if (!dims.isMobileLayout && totalPages > actualTotal && activePageIndex === actualTotal - 1) {
+    if (totalPages > actualTotal && activePageIndex === actualTotal - 1) {
       targetIdx = totalPages - 1;
     }
     targetIdx = Math.max(0, Math.min(totalPages - 1, targetIdx));
@@ -471,6 +493,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     const backCurl = {
       rafId: null as number | null,
       active: false,
+      commitOnEnd: false,
       targetIdx: 0,
       corner: 'bottom' as 'top' | 'bottom',
       prog: 0,
@@ -501,10 +524,26 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         }
       }
       backCurl.active = false;
+      backCurl.commitOnEnd = false;
       backCurl.calc = null;
       backCurl.prevPage = null;
       backCurl.currPage = null;
       backCurl.tempFlap = null;
+    };
+
+    const finishActiveBackCurlIfCommit = () => {
+      if (!backCurl.active) return;
+      const committedIdx = backCurl.targetIdx;
+      const shouldCommit = backCurl.commitOnEnd;
+      if (shouldCommit && committedIdx < currentPageIndexRef.current) {
+        stopBackCurlCleanup(committedIdx);
+        currentPageIndexRef.current = committedIdx;
+        setCurrentPageIndex(committedIdx);
+        const actualMaxIdx = Math.max(0, (book.pages?.length || pages.length) - 1);
+        onPageSelectRef.current?.(Math.min(actualMaxIdx, committedIdx));
+      } else {
+        stopBackCurlCleanup(currentPageIndexRef.current);
+      }
     };
 
     const startBackCurl = (
@@ -513,6 +552,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       isDrag: boolean
     ): boolean => {
       if (!render || !pageCollection || !fc || !CalcCtor) return false;
+      finishActiveBackCurlIfCommit();
       const cur = currentPageIndexRef.current;
       if (targetIdx < 0 || cur <= 0 || targetIdx >= cur) return false;
 
@@ -520,7 +560,6 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         render.finishAnimation?.();
         fc.reset?.();
       }
-      stopBackCurlCleanup();
 
       const b = render.getRect();
       const pw = b.pageWidth;
@@ -609,9 +648,13 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         cancelAnimationFrame(backCurl.rafId);
         backCurl.rafId = null;
       }
+      backCurl.commitOnEnd = !!commitOnEnd;
+      if (commitOnEnd && fc?.setState) {
+        fc.setState('flipping');
+      }
       const targetIdx = backCurl.targetIdx;
       const startIdx = currentPageIndexRef.current;
-      const duration = Math.max(220, Math.round(680 * Math.abs(toProg - fromProg)));
+      const duration = Math.max(200, Math.round(640 * Math.abs(toProg - fromProg)));
       const startTime = performance.now();
 
       const step = (now: number) => {
@@ -639,23 +682,253 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       backCurl.rafId = requestAnimationFrame(step);
     };
 
+    // =========================================================================
+    // MOBILE PORTRAIT WHOLE-BOOK 3D ROTATION (Blank Inside-Back <-> Back Cover)
+    // =========================================================================
+    const isLastBackRotateEnabled =
+      dims.isMobileLayout &&
+      pageElements.length >= 2 &&
+      pages[pageElements.length - 1]?.template === 'cover-back';
+    const preLastIdx = pageElements.length - 2;
+    const lastIdx = pageElements.length - 1;
+
+    const bookRotate = {
+      rafId: null as number | null,
+      active: false,
+      commitOnEnd: false,
+      targetIdx: 0,
+      prog: 0, // 0 = Blank Inside-Back (0deg), 1 = Back Cover (-180deg)
+      stageEl: null as HTMLDivElement | null,
+      cardEl: null as HTMLDivElement | null,
+      frontShadeEl: null as HTMLDivElement | null,
+      backShadeEl: null as HTMLDivElement | null,
+    };
+
+    const cleanupBookRotate = (restoreIdx?: number) => {
+      if (bookRotate.rafId !== null) {
+        cancelAnimationFrame(bookRotate.rafId);
+        bookRotate.rafId = null;
+      }
+      if (bookRotate.stageEl && bookRotate.stageEl.parentElement) {
+        bookRotate.stageEl.parentElement.removeChild(bookRotate.stageEl);
+      }
+      const containerEl = hostEl.parentElement;
+      if (containerEl) {
+        containerEl.classList.remove('is-book-rotating');
+      }
+      hostEl.style.visibility = '';
+
+      if (bookRotate.active && typeof restoreIdx === 'number') {
+        try {
+          pf.turnToPage(restoreIdx);
+        } catch {
+          // ignore
+        }
+        render?.drawFrame?.();
+      }
+      setIsFlipping(false);
+      bookRotate.active = false;
+      bookRotate.commitOnEnd = false;
+      bookRotate.stageEl = null;
+      bookRotate.cardEl = null;
+      bookRotate.frontShadeEl = null;
+      bookRotate.backShadeEl = null;
+    };
+
+    const finishActiveBookRotateIfCommit = () => {
+      if (!bookRotate.active) return;
+      const tIdx = bookRotate.targetIdx;
+      const shouldCommit = bookRotate.commitOnEnd;
+      if (shouldCommit) {
+        cleanupBookRotate(tIdx);
+        currentPageIndexRef.current = tIdx;
+        setCurrentPageIndex(tIdx);
+        const actualMaxIdx = Math.max(0, (book.pages?.length || pages.length) - 1);
+        onPageSelectRef.current?.(Math.min(actualMaxIdx, tIdx));
+      } else {
+        cleanupBookRotate(currentPageIndexRef.current);
+      }
+    };
+
+    const applyBookRotateFrame = (rawProg: number) => {
+      if (!bookRotate.active || !bookRotate.cardEl) return;
+      const p = Math.max(0, Math.min(1, rawProg));
+      bookRotate.prog = p;
+      const angleY = -180 * p;
+      const liftSin = Math.sin(p * Math.PI);
+      const scale = 1 - 0.055 * liftSin;
+      const tz = liftSin * 28;
+      const tiltX = liftSin * 2.5;
+      bookRotate.cardEl.style.transform = `translateZ(${tz.toFixed(1)}px) scale(${scale.toFixed(
+        4
+      )}) rotateX(${tiltX.toFixed(2)}deg) rotateY(${angleY.toFixed(2)}deg)`;
+
+      const shadowY = Math.round(12 + liftSin * 22);
+      const shadowBlur = Math.round(24 + liftSin * 36);
+      const shadowAlpha = (0.16 + liftSin * 0.24).toFixed(3);
+      bookRotate.cardEl.style.boxShadow = `0 ${shadowY}px ${shadowBlur}px rgba(15, 23, 42, ${shadowAlpha})`;
+
+      if (bookRotate.frontShadeEl) {
+        const frontDark = Math.min(0.28, p * 0.56);
+        bookRotate.frontShadeEl.style.background = `rgba(15, 23, 42, ${frontDark.toFixed(3)})`;
+      }
+      if (bookRotate.backShadeEl) {
+        const backDark = Math.min(0.28, (1 - p) * 0.56);
+        bookRotate.backShadeEl.style.background = `rgba(15, 23, 42, ${backDark.toFixed(3)})`;
+      }
+    };
+
+    const startBookRotate = (targetIdx: number): boolean => {
+      if (!isLastBackRotateEnabled) return false;
+      finishActiveBackCurlIfCommit();
+      finishActiveBookRotateIfCommit();
+      if (fc?.getCalculation?.()) {
+        render?.finishAnimation?.();
+        fc.reset?.();
+      }
+      const containerEl = hostEl.parentElement;
+      if (!containerEl || !pageElements[preLastIdx] || !pageElements[lastIdx]) return false;
+
+      const stageEl = document.createElement('div');
+      stageEl.className = 'mobile-book-flip-stage';
+      const cardEl = document.createElement('div');
+      cardEl.className = 'mobile-book-flip-card';
+
+      const cloneFaceClean = (src: HTMLElement) => {
+        const c = src.cloneNode(true) as HTMLElement;
+        c.style.cssText =
+          'display: block; position: relative; width: 100%; height: 100%; left: 0; top: 0; margin: 0; clip-path: none; -webkit-clip-path: none; transform: none;';
+        return c;
+      };
+
+      const frontFace = document.createElement('div');
+      frontFace.className = 'mobile-book-flip-face mobile-book-flip-face--front';
+      frontFace.appendChild(cloneFaceClean(pageElements[preLastIdx]));
+      const frontSpine = document.createElement('div');
+      frontSpine.style.cssText =
+        'position:absolute;top:0;bottom:0;left:0;width:14px;pointer-events:none;z-index:20;background:linear-gradient(to right, rgba(15,23,42,0.16) 0%, rgba(255,255,255,0.18) 38%, rgba(0,0,0,0) 100%);';
+      frontFace.appendChild(frontSpine);
+      const frontShade = document.createElement('div');
+      frontShade.className = 'mobile-book-flip-shade';
+      frontFace.appendChild(frontShade);
+
+      const backFace = document.createElement('div');
+      backFace.className = 'mobile-book-flip-face mobile-book-flip-face--back';
+      backFace.appendChild(cloneFaceClean(pageElements[lastIdx]));
+      const backSpine = document.createElement('div');
+      backSpine.style.cssText =
+        'position:absolute;top:0;bottom:0;right:0;width:16px;pointer-events:none;z-index:20;background:linear-gradient(to left, rgba(15,23,42,0.22) 0%, rgba(255,255,255,0.14) 38%, rgba(0,0,0,0) 100%);';
+      backFace.appendChild(backSpine);
+      const backShade = document.createElement('div');
+      backShade.className = 'mobile-book-flip-shade';
+      backFace.appendChild(backShade);
+
+      cardEl.appendChild(frontFace);
+      cardEl.appendChild(backFace);
+      stageEl.appendChild(cardEl);
+      containerEl.classList.add('is-book-rotating');
+      containerEl.appendChild(stageEl);
+      hostEl.style.visibility = 'hidden';
+      setIsFlipping(true);
+
+      bookRotate.active = true;
+      bookRotate.commitOnEnd = false;
+      bookRotate.targetIdx = targetIdx;
+      bookRotate.prog = targetIdx === lastIdx ? 0 : 1;
+      bookRotate.stageEl = stageEl;
+      bookRotate.cardEl = cardEl;
+      bookRotate.frontShadeEl = frontShade;
+      bookRotate.backShadeEl = backShade;
+      return true;
+    };
+
+    const animateBookRotate = (fromProg: number, toProg: number, commitOnEnd: boolean) => {
+      if (bookRotate.rafId !== null) {
+        cancelAnimationFrame(bookRotate.rafId);
+        bookRotate.rafId = null;
+      }
+      bookRotate.commitOnEnd = !!commitOnEnd;
+      const targetIdx = bookRotate.targetIdx;
+      const startIdx = currentPageIndexRef.current;
+      const duration = Math.max(240, Math.round(640 * Math.abs(toProg - fromProg)));
+      const startTime = performance.now();
+
+      const step = (now: number) => {
+        const t = Math.min(1, (now - startTime) / duration);
+        const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2.2) / 2;
+        const prog = fromProg + (toProg - fromProg) * eased;
+        applyBookRotateFrame(prog);
+
+        if (t < 1) {
+          bookRotate.rafId = requestAnimationFrame(step);
+        } else {
+          bookRotate.rafId = null;
+          const finalIdx = commitOnEnd ? targetIdx : startIdx;
+          cleanupBookRotate(finalIdx);
+          if (commitOnEnd) {
+            currentPageIndexRef.current = targetIdx;
+            setCurrentPageIndex(targetIdx);
+            const actualMaxIdx = Math.max(0, (book.pages?.length || pages.length) - 1);
+            onPageSelectRef.current?.(Math.min(actualMaxIdx, targetIdx));
+          }
+        }
+      };
+
+      applyBookRotateFrame(fromProg);
+      bookRotate.rafId = requestAnimationFrame(step);
+    };
+
+    const triggerBookRotateForward = () => {
+      if (!isLastBackRotateEnabled || currentPageIndexRef.current !== preLastIdx) return false;
+      if (startBookRotate(lastIdx)) {
+        animateBookRotate(0, 1, true);
+        return true;
+      }
+      return false;
+    };
+
+    const triggerBookRotateBack = () => {
+      if (!isLastBackRotateEnabled || currentPageIndexRef.current !== lastIdx) return false;
+      if (startBookRotate(preLastIdx)) {
+        animateBookRotate(1, 0, true);
+        return true;
+      }
+      return false;
+    };
+
     const triggerNativeBackCurl = (corner: 'top' | 'bottom' = 'bottom') => {
       const now = Date.now();
-      if (now - lastFlipTimeRef.current < 320) return;
+      const dt = now - lastFlipTimeRef.current;
+      if (dt < 75) return;
+      finishActiveBackCurlIfCommit();
+      finishActiveBookRotateIfCommit();
       if (currentPageIndexRef.current <= 0) return;
       lastFlipTimeRef.current = now;
+      if (isLastBackRotateEnabled && currentPageIndexRef.current === lastIdx) {
+        triggerAudio(dt < 220 ? 1.25 : 1);
+        triggerBookRotateBack();
+        return;
+      }
       const targetIdx = currentPageIndexRef.current - 1;
       if (startBackCurl(targetIdx, corner, false)) {
-        triggerAudio();
+        triggerAudio(dt < 220 ? 1.25 : 1);
         animateBackCurl(0.02, 1, true);
       } else {
+        triggerAudio(dt < 220 ? 1.25 : 1);
         pf.flipPrev(corner);
       }
     };
 
     backCurlCtrlRef.current = {
       triggerFlipPrev: triggerNativeBackCurl,
-      cancel: () => stopBackCurlCleanup(currentPageIndexRef.current),
+      cancel: () => {
+        stopBackCurlCleanup(currentPageIndexRef.current);
+        cleanupBookRotate(currentPageIndexRef.current);
+      },
+      finishIfActive: () => {
+        finishActiveBackCurlIfCommit();
+        finishActiveBookRotateIfCommit();
+      },
     };
 
     // Unified Portrait Gesture Router (Left = Locked Spine + Native Reverse-Next Curl, Right = Open/Curl)
@@ -686,11 +959,18 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         startPt: { x: 0, y: 0 },
         startTime: 0,
         forwardShiftX: 0,
-        mode: 'pending' as 'pending' | 'forward' | 'back-drag',
+        mode: 'pending' as
+          | 'pending'
+          | 'forward'
+          | 'back-drag'
+          | 'book-rotate-forward'
+          | 'book-rotate-back'
+          | 'boundary',
       };
 
       const startPortraitPress = (pt: { x: number; y: number }, isTouch: boolean) => {
-        if (backCurl.rafId !== null) return;
+        warmUpAudio();
+        if (backCurl.rafId !== null || bookRotate.rafId !== null) return;
         gesture.active = true;
         gesture.isTouch = isTouch;
         gesture.startPt = pt;
@@ -701,7 +981,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
 
       const movePortraitPress = (pt: { x: number; y: number }, isTouch: boolean) => {
         if (!gesture.active) {
-          if (!isTouch && !backCurl.active) {
+          if (!isTouch && !backCurl.active && !bookRotate.active) {
             ui.app.userMove(pt, false);
           }
           return;
@@ -715,8 +995,15 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         if (gesture.mode === 'pending') {
           if (Math.hypot(dx, dy) > 6) {
             if (dx > 0) {
-              // Left -> Right drag: Native StPageFlip corner-curl unrolling Left Spine -> Right
-              if (currentPageIndexRef.current > 0) {
+              if (isLastBackRotateEnabled && currentPageIndexRef.current === lastIdx) {
+                gesture.mode = 'book-rotate-back';
+                ui.app.isUserTouch = false;
+                ui.app.isUserMove = false;
+                if (startBookRotate(preLastIdx)) {
+                  const prog = 1 - Math.max(0.01, Math.min(0.99, dx / (pw * 0.72)));
+                  applyBookRotateFrame(prog);
+                }
+              } else if (currentPageIndexRef.current > 0) {
                 gesture.mode = 'back-drag';
                 ui.app.isUserTouch = false;
                 ui.app.isUserMove = false;
@@ -725,10 +1012,24 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
                   const prog = Math.max(0.02, Math.min(0.99, dx / (pw * 0.72)));
                   applyBackCurlFrame(prog);
                 }
+              } else {
+                gesture.mode = 'boundary';
               }
             } else {
-              // Right -> Left drag: Always start peel cleanly from the Right outer edge
-              if (currentPageIndexRef.current < pageCollection.getPageCount() - 1) {
+              // Commit any in-flight forward flip first so Last Page boundary check is accurate
+              if (fc && fc.getState && fc.getState() === 'flipping' && fc.getCalculation?.()) {
+                render?.finishAnimation?.();
+                fc.reset?.();
+              }
+              if (isLastBackRotateEnabled && currentPageIndexRef.current === preLastIdx) {
+                gesture.mode = 'book-rotate-forward';
+                ui.app.isUserTouch = false;
+                ui.app.isUserMove = false;
+                if (startBookRotate(lastIdx)) {
+                  const prog = Math.max(0.01, Math.min(0.99, -dx / (pw * 0.72)));
+                  applyBookRotateFrame(prog);
+                }
+              } else if (currentPageIndexRef.current < pageCollection.getPageCount() - 1) {
                 gesture.mode = 'forward';
                 const edgeOriginX = Math.max(gesture.startPt.x, pw - 6);
                 gesture.forwardShiftX = edgeOriginX - gesture.startPt.x;
@@ -737,9 +1038,27 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
                   { x: Math.max(-pw, pt.x + gesture.forwardShiftX), y: pt.y },
                   isTouch
                 );
+              } else {
+                gesture.mode = 'boundary';
               }
             }
           }
+          return;
+        }
+
+        if (gesture.mode === 'boundary') {
+          return;
+        }
+
+        if (gesture.mode === 'book-rotate-forward' && bookRotate.active) {
+          const prog = Math.max(0.01, Math.min(0.99, -dx / (pw * 0.72)));
+          applyBookRotateFrame(prog);
+          return;
+        }
+
+        if (gesture.mode === 'book-rotate-back' && bookRotate.active) {
+          const prog = 1 - Math.max(0.01, Math.min(0.99, dx / (pw * 0.72)));
+          applyBookRotateFrame(prog);
           return;
         }
 
@@ -765,15 +1084,48 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         gesture.active = false;
         gesture.mode = 'pending';
 
+        if (mode === 'boundary') {
+          return;
+        }
+
         const pw = render?.getRect?.()?.pageWidth || dims.pageW;
         const ph = render?.getRect?.()?.height || dims.pageH;
         const dx = pt.x - startPt.x;
         const dt = Date.now() - startTime;
 
+        if (mode === 'book-rotate-forward' && bookRotate.active) {
+          const dragFrac = Math.max(0, Math.min(1, -dx / (pw * 0.72)));
+          const shouldCommit = dragFrac >= 0.32 || (-dx > 22 && dt < 340);
+          if (shouldCommit) {
+            const now = Date.now();
+            const dtF = now - lastFlipTimeRef.current;
+            lastFlipTimeRef.current = now;
+            triggerAudio(dtF < 220 ? 1.25 : 1);
+          }
+          animateBookRotate(bookRotate.prog, shouldCommit ? 1 : 0, shouldCommit);
+          return;
+        }
+
+        if (mode === 'book-rotate-back' && bookRotate.active) {
+          const dragFrac = Math.max(0, Math.min(1, dx / (pw * 0.72)));
+          const shouldCommit = dragFrac >= 0.32 || (dx > 22 && dt < 340);
+          if (shouldCommit) {
+            const now = Date.now();
+            const dtB = now - lastFlipTimeRef.current;
+            lastFlipTimeRef.current = now;
+            triggerAudio(dtB < 220 ? 1.25 : 1);
+          }
+          animateBookRotate(bookRotate.prog, shouldCommit ? 0 : 1, shouldCommit);
+          return;
+        }
+
         if (mode === 'back-drag' && backCurl.active) {
           const dragFrac = Math.max(0, Math.min(1, dx / (pw * 0.72)));
           const shouldCommit = dragFrac >= 0.32 || (dx > 22 && dt < 340);
-          if (shouldCommit) triggerAudio();
+          if (shouldCommit) {
+            lastFlipTimeRef.current = Date.now();
+            triggerAudio();
+          }
           animateBackCurl(backCurl.prog, shouldCommit ? 1 : 0, shouldCommit);
           return;
         }
@@ -788,6 +1140,8 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
             fc.getCalculation &&
             fc.getCalculation()
           ) {
+            lastFlipTimeRef.current = Date.now();
+            triggerAudio(1.2);
             const pos = fc.getCalculation().getPosition();
             const bounds = fc.getBoundsRect();
             const targetY = fc.getCalculation().getCorner() === 'bottom' ? bounds.height : 0;
@@ -800,18 +1154,30 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           return;
         }
 
-        // Clean Tap / Click (no drag): Left 45% -> Native Reverse-Next Curl, Right 55% -> Forward Curl
+        // Clean Tap / Click (no drag): Left 45% -> Back, Right 55% -> Forward
         const corner = startPt.y < ph / 2 ? 'top' : 'bottom';
         if (startPt.x <= pw * 0.45) {
           triggerNativeBackCurl(corner);
         } else {
+          finishActiveBackCurlIfCommit();
+          finishActiveBookRotateIfCommit();
+          if (currentPageIndexRef.current >= pageCollection.getPageCount() - 1) return;
           if (fc && fc.getCalculation && fc.getCalculation()) {
             render?.finishAnimation?.();
             fc.reset?.();
           }
           ui.app.isUserTouch = false;
           ui.app.isUserMove = false;
-          ui.app.flipNext(corner);
+          const now = Date.now();
+          const dtTap = now - lastFlipTimeRef.current;
+          if (dtTap < 75) return;
+          lastFlipTimeRef.current = now;
+          triggerAudio(dtTap < 220 ? 1.25 : 1);
+          if (isLastBackRotateEnabled && currentPageIndexRef.current === preLastIdx) {
+            triggerBookRotateForward();
+          } else {
+            ui.app.flipNext(corner);
+          }
         }
       };
 
@@ -1194,6 +1560,14 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           this.render.finishAnimation();
           this.reset();
         }
+        if (this.calc === null) {
+          const bookPos = this.render.convertToBook(globalPos);
+          const dir = this.getDirectionByPoint(bookPos);
+          if (!this.checkDirection(dir)) {
+            this.setState('read');
+            return;
+          }
+        }
         origFold(globalPos);
       };
 
@@ -1215,6 +1589,8 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           const bounds = this.getBoundsRect();
           const targetY = this.calc.getCorner() === 'bottom' ? bounds.height : 0;
           if (pos.x <= bounds.pageWidth * 0.55) {
+            lastFlipTimeRef.current = Date.now();
+            triggerAudio();
             this.animateFlippingTo(pos, { x: -bounds.pageWidth, y: targetY }, true);
           } else {
             this.animateFlippingTo(pos, { x: bounds.pageWidth, y: targetY }, false);
@@ -1237,6 +1613,10 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       const origFlipNext = fc.flipNext.bind(fc);
       fc.flipNext = function (corner: 'top' | 'bottom' = 'bottom') {
         if (this.render.getOrientation() === 'portrait') {
+          if (isLastBackRotateEnabled && currentPageIndexRef.current === preLastIdx) {
+            triggerBookRotateForward();
+            return;
+          }
           const spreads = pageCollection.getSpread();
           if (pageCollection.getCurrentSpreadIndex() >= spreads.length - 1) return;
           const b = this.render.boundsRect || this.getBoundsRect();
@@ -1264,10 +1644,11 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         setIsFlipping(true);
         if (state === 'flipping') {
           const now = Date.now();
-          if (now - lastFlipTimeRef.current > 250) {
+          const dt = now - lastFlipTimeRef.current;
+          if (dt > 45) {
             lastFlipTimeRef.current = now;
             if (soundEnabledRef.current) {
-              playPageTurnSound();
+              playPageTurnSound(dt < 220 ? 1.25 : 1);
             }
           }
         }
@@ -1280,6 +1661,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
 
     return () => {
       stopBackCurlCleanup();
+      cleanupBookRotate();
       backCurlCtrlRef.current = null;
       try {
         pf.destroy();
@@ -1369,7 +1751,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       e.stopPropagation();
 
       const now = Date.now();
-      if (now - lastWheelTimeRef.current < 420) {
+      if (now - lastWheelTimeRef.current < 160) {
         return;
       }
 
@@ -1908,13 +2290,19 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
             }}
           />
 
-          {/* Permanent subtle Left-Spine crease on Mobile Portrait ("left wala side juda rahe") */}
+          {/* Mobile Portrait Spine Crease (Left on Front/Inside Pages, Right when rotated onto Back Cover) */}
           {dims.isMobileLayout && (
             <div
-              className="absolute inset-y-0 left-0 w-3.5 pointer-events-none z-[45]"
+              className={`absolute inset-y-0 w-3.5 pointer-events-none z-[45] ${
+                currentPageIndex === totalPages - 1 && pages[totalPages - 1]?.template === 'cover-back'
+                  ? 'right-0'
+                  : 'left-0'
+              }`}
               style={{
                 background:
-                  'linear-gradient(to right, rgba(15, 23, 42, 0.14) 0%, rgba(255, 255, 255, 0.18) 38%, rgba(0, 0, 0, 0) 100%)',
+                  currentPageIndex === totalPages - 1 && pages[totalPages - 1]?.template === 'cover-back'
+                    ? 'linear-gradient(to left, rgba(15, 23, 42, 0.2) 0%, rgba(255, 255, 255, 0.14) 38%, rgba(0, 0, 0, 0) 100%)'
+                    : 'linear-gradient(to right, rgba(15, 23, 42, 0.14) 0%, rgba(255, 255, 255, 0.18) 38%, rgba(0, 0, 0, 0) 100%)',
               }}
             />
           )}

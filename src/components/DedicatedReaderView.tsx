@@ -134,7 +134,9 @@ export const DedicatedReaderView: React.FC<DedicatedReaderViewProps> = ({
 
   const handleNextPage = () => {
     if (activePageIndex < totalPages - 1) {
-      const nextIdx = Math.min(totalPages - 1, activePageIndex + (activePageIndex === 0 ? 1 : 2));
+      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+      const step = isMobile || activePageIndex === 0 ? 1 : 2;
+      const nextIdx = Math.min(totalPages - 1, activePageIndex + step);
       setActivePageIndex(nextIdx);
       if (soundEnabled) playFlipSound('paper');
     }
@@ -142,7 +144,9 @@ export const DedicatedReaderView: React.FC<DedicatedReaderViewProps> = ({
 
   const handlePrevPage = () => {
     if (activePageIndex > 0) {
-      const prevIdx = Math.max(0, activePageIndex - (activePageIndex === 1 ? 1 : 2));
+      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+      const step = isMobile || activePageIndex === 1 ? 1 : 2;
+      const prevIdx = Math.max(0, activePageIndex - step);
       setActivePageIndex(prevIdx);
       if (soundEnabled) playFlipSound('paper');
     }

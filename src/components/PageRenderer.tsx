@@ -145,6 +145,17 @@ export const PageRenderer: React.FC<PageRendererProps> = ({
     );
   }
 
+  if (page.id === 'p-inside-back-blank') {
+    return (
+      <div
+        className="page-content-wrapper relative overflow-hidden box-border h-full w-full"
+        style={{
+          backgroundColor: theme.pageBg || '#ffffff',
+        }}
+      />
+    );
+  }
+
   // 0.1 BLANK INSIDE ENDPAPER or EMPTY BLOCKS (Never apply to covers or image pages)
   if (
     page.template !== 'cover-front' &&

@@ -385,6 +385,61 @@ export function generateStandaloneFlipbookHtml(
         transform: translateX(0) !important;
       }
 
+      /* Mobile Portrait Whole-Book 3D Rotation (Blank Inside-Back <-> Outer Back Cover) */
+      body.is-mobile .flipbook-container.is-book-rotating,
+      .is-mobile .flipbook-container.is-book-rotating,
+      .flipbook-container.is-mobile.is-book-rotating {
+        overflow: visible !important;
+        box-shadow: none !important;
+        background: transparent !important;
+      }
+
+      .mobile-book-flip-stage {
+        position: absolute;
+        inset: 0;
+        perspective: 1800px;
+        -webkit-perspective: 1800px;
+        transform-style: preserve-3d;
+        pointer-events: none;
+        z-index: 60;
+      }
+
+      .mobile-book-flip-card {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        transform-style: preserve-3d;
+        -webkit-transform-style: preserve-3d;
+        border-radius: 8px;
+        will-change: transform;
+      }
+
+      .mobile-book-flip-face {
+        position: absolute;
+        inset: 0;
+        border-radius: 8px;
+        overflow: hidden;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
+        background: var(--page-bg, #ffffff);
+      }
+
+      .mobile-book-flip-face--front {
+        transform: rotateY(0deg) translateZ(1px);
+      }
+
+      .mobile-book-flip-face--back {
+        transform: rotateY(180deg) translateZ(1px);
+      }
+
+      .mobile-book-flip-shade {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: rgba(15, 23, 42, 0);
+        z-index: 25;
+      }
+
       /* Center Spine Shadow */
       .book-spine-shadow {
         position: absolute;
@@ -1344,8 +1399,18 @@ export function generateStandaloneFlipbookHtml(
         var hasInitializedPage = false;
         var currentPageIndex = 0;
         var totalPagesCount = 0;
+        var lastPageIsBackCover = false;
         var isAnimating = false;
         var audioCtx = null;
+        var masterCompressor = null;
+        var masterGain = null;
+        var pinkNoiseBuffer = null;
+        var crispEdgeBuffer = null;
+        var activeVoices = [];
+        var MAX_ACTIVE_VOICES = 4;
+        var MIN_RETRIGGER_MS = 42;
+        var lastTriggerMs = 0;
+        var lastFlipTime = 0;
         var pageFlipInstance = null;
         var currentPageW = 400;
         var currentPageH = 566;
@@ -1355,55 +1420,220 @@ export function generateStandaloneFlipbookHtml(
 
         var bookProject = ${bookJson};
 
-        // Procedural Web Audio Sound Synthesizer
-        function playPageTurnSound() {
+        function ensureAudioGraph() {
+          if (!audioCtx) {
+            var AudioContextClass =
+              window.AudioContext || window.webkitAudioContext;
+            if (AudioContextClass) audioCtx = new AudioContextClass();
+          }
+          if (!audioCtx) return null;
+          if (audioCtx.state === "suspended") {
+            try {
+              audioCtx.resume();
+            } catch (e) {}
+          }
+          if (!masterGain || !masterCompressor) {
+            masterCompressor = audioCtx.createDynamicsCompressor();
+            masterCompressor.threshold.setValueAtTime(-14, audioCtx.currentTime);
+            masterCompressor.knee.setValueAtTime(18, audioCtx.currentTime);
+            masterCompressor.ratio.setValueAtTime(4, audioCtx.currentTime);
+            masterCompressor.attack.setValueAtTime(0.003, audioCtx.currentTime);
+            masterCompressor.release.setValueAtTime(0.12, audioCtx.currentTime);
+
+            masterGain = audioCtx.createGain();
+            masterGain.gain.setValueAtTime(0.9, audioCtx.currentTime);
+
+            masterCompressor.connect(masterGain);
+            masterGain.connect(audioCtx.destination);
+          }
+          if (!pinkNoiseBuffer) {
+            var sr = audioCtx.sampleRate;
+            var len = Math.floor(sr * 0.24);
+            var buf = audioCtx.createBuffer(1, len, sr);
+            var ch = buf.getChannelData(0);
+            var b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+            for (var i = 0; i < len; i++) {
+              var white = Math.random() * 2 - 1;
+              b0 = 0.99886 * b0 + white * 0.0555179;
+              b1 = 0.99332 * b1 + white * 0.0750759;
+              b2 = 0.96900 * b2 + white * 0.1538520;
+              b3 = 0.86650 * b3 + white * 0.3104856;
+              b4 = 0.55000 * b4 + white * 0.5329522;
+              b5 = -0.7616 * b5 - white * 0.0168980;
+              var pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+              b6 = white * 0.115926;
+              var t = i / len;
+              var arch = Math.sin(Math.pow(t, 0.72) * Math.PI);
+              var texture = 0.88 + 0.12 * Math.sin(t * 58);
+              ch[i] = pink * arch * texture;
+            }
+            pinkNoiseBuffer = buf;
+          }
+          if (!crispEdgeBuffer) {
+            var esr = audioCtx.sampleRate;
+            var elen = Math.floor(esr * 0.055);
+            var ebuf = audioCtx.createBuffer(1, elen, esr);
+            var ech = ebuf.getChannelData(0);
+            var prev = 0;
+            for (var j = 0; j < elen; j++) {
+              var w = Math.random() * 2 - 1;
+              var hp = w - prev * 0.72;
+              prev = w;
+              var env = Math.exp(-j / (elen * 0.28));
+              ech[j] = hp * env * 0.65;
+            }
+            crispEdgeBuffer = ebuf;
+          }
+          return audioCtx;
+        }
+
+        function warmUpAudio() {
           if (!soundEnabled) return;
           try {
-            if (!audioCtx) {
-              var AudioContextClass =
-                window.AudioContext || window.webkitAudioContext;
-              if (AudioContextClass) audioCtx = new AudioContextClass();
+            ensureAudioGraph();
+          } catch (e) {}
+        }
+
+        // Procedural Web Audio Sound Synthesizer (3-stage paper acoustics, zero allocation per flip)
+        function playPageTurnSound(speedScale) {
+          if (!soundEnabled) return;
+          try {
+            var perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
+            if (perfNow - lastTriggerMs < MIN_RETRIGGER_MS) return;
+
+            var isRapid = perfNow - lastTriggerMs < 240;
+            lastTriggerMs = perfNow;
+
+            var ctx = ensureAudioGraph();
+            if (!ctx || !masterCompressor || !pinkNoiseBuffer || !crispEdgeBuffer) return;
+
+            var now = ctx.currentTime;
+            for (var i = activeVoices.length - 1; i >= 0; i--) {
+              if (activeVoices[i].stopAt <= now) {
+                activeVoices.splice(i, 1);
+              }
             }
-            if (!audioCtx) return;
-            if (audioCtx.state === "suspended") audioCtx.resume();
-
-            var duration = 0.15;
-            var sampleRate = audioCtx.sampleRate;
-            var bufferSize = Math.floor(sampleRate * duration);
-            var buffer = audioCtx.createBuffer(1, bufferSize, sampleRate);
-            var data = buffer.getChannelData(0);
-
-            for (var i = 0; i < bufferSize; i++) {
-              var progress = i / bufferSize;
-              var envelope =
-                Math.sin(progress * Math.PI) * Math.exp(-progress * 3.2);
-              data[i] = (Math.random() * 2 - 1) * envelope * 0.19;
+            while (activeVoices.length >= MAX_ACTIVE_VOICES) {
+              var oldest = activeVoices.shift();
+              if (oldest) oldest.fadeOut(now);
             }
 
-            var noiseSource = audioCtx.createBufferSource();
-            noiseSource.buffer = buffer;
+            var reqSpeed = typeof speedScale === "number" ? speedScale : 1;
+            var effectiveSpeed = Math.max(0.85, Math.min(1.45, isRapid ? Math.max(reqSpeed, 1.22) : reqSpeed));
+            var jitter = 0.93 + Math.random() * 0.14;
+            var durScale = 1 / effectiveSpeed;
 
-            var biquad = audioCtx.createBiquadFilter();
-            biquad.type = "bandpass";
-            biquad.frequency.setValueAtTime(1200, audioCtx.currentTime);
-            biquad.frequency.exponentialRampToValueAtTime(
-              580,
-              audioCtx.currentTime + duration
-            );
-            biquad.Q.value = 1.3;
+            // 1. Crisp corner-edge lift
+            var edgeSrc = ctx.createBufferSource();
+            edgeSrc.buffer = crispEdgeBuffer;
+            edgeSrc.playbackRate.setValueAtTime(jitter * effectiveSpeed, now);
 
-            var gain = audioCtx.createGain();
-            gain.gain.setValueAtTime(0.38, audioCtx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(
-              0.01,
-              audioCtx.currentTime + duration
-            );
+            var edgeFilter = ctx.createBiquadFilter();
+            edgeFilter.type = "bandpass";
+            edgeFilter.frequency.setValueAtTime(2900 * jitter, now);
+            edgeFilter.frequency.exponentialRampToValueAtTime(1750 * jitter, now + 0.04 * durScale);
+            edgeFilter.Q.setValueAtTime(1.35, now);
 
-            noiseSource.connect(biquad);
-            biquad.connect(gain);
-            gain.connect(audioCtx.destination);
+            var edgeGain = ctx.createGain();
+            edgeGain.gain.setValueAtTime(0.0001, now);
+            edgeGain.gain.linearRampToValueAtTime(0.11, now + 0.006);
+            edgeGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.045 * durScale);
 
-            noiseSource.start();
+            edgeSrc.connect(edgeFilter);
+            edgeFilter.connect(edgeGain);
+            edgeGain.connect(masterCompressor);
+
+            // 2. Main paper arch breeze & dry fiber sweep
+            var bodySrc = ctx.createBufferSource();
+            bodySrc.buffer = pinkNoiseBuffer;
+            bodySrc.playbackRate.setValueAtTime((0.96 + Math.random() * 0.12) * effectiveSpeed, now);
+
+            var bodyBand = ctx.createBiquadFilter();
+            bodyBand.type = "bandpass";
+            bodyBand.frequency.setValueAtTime(880 * jitter, now);
+            bodyBand.frequency.exponentialRampToValueAtTime(2100 * jitter, now + 0.055 * durScale);
+            bodyBand.frequency.exponentialRampToValueAtTime(740 * jitter, now + 0.165 * durScale);
+            bodyBand.Q.setValueAtTime(0.82, now);
+
+            var bodyWarmth = ctx.createBiquadFilter();
+            bodyWarmth.type = "highpass";
+            bodyWarmth.frequency.setValueAtTime(240, now);
+
+            var bodyGain = ctx.createGain();
+            bodyGain.gain.setValueAtTime(0.0001, now);
+            bodyGain.gain.linearRampToValueAtTime(0.34, now + 0.032 * durScale);
+            bodyGain.gain.exponentialRampToValueAtTime(0.14, now + 0.10 * durScale);
+            bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.185 * durScale);
+
+            bodySrc.connect(bodyBand);
+            bodyBand.connect(bodyWarmth);
+            bodyWarmth.connect(bodyGain);
+            bodyGain.connect(masterCompressor);
+
+            // 3. Soft air cushion settle
+            var settleSrc = ctx.createBufferSource();
+            settleSrc.buffer = pinkNoiseBuffer;
+            settleSrc.playbackRate.setValueAtTime(0.85 * effectiveSpeed, now);
+
+            var settleFilter = ctx.createBiquadFilter();
+            settleFilter.type = "lowpass";
+            settleFilter.frequency.setValueAtTime(520 * jitter, now + 0.08 * durScale);
+            settleFilter.frequency.exponentialRampToValueAtTime(220, now + 0.18 * durScale);
+
+            var settleGain = ctx.createGain();
+            var settleStart = now + 0.075 * durScale;
+            var settleEnd = now + 0.195 * durScale;
+            settleGain.gain.setValueAtTime(0.0001, now);
+            settleGain.gain.setValueAtTime(0.0001, settleStart);
+            settleGain.gain.linearRampToValueAtTime(0.13, settleStart + 0.025 * durScale);
+            settleGain.gain.exponentialRampToValueAtTime(0.0001, settleEnd);
+
+            settleSrc.connect(settleFilter);
+            settleFilter.connect(settleGain);
+            settleGain.connect(masterCompressor);
+
+            var stopAt = now + 0.21 * durScale;
+            var voiceHandle = {
+              stopAt: stopAt,
+              fadeOut: function (tNow) {
+                try {
+                  edgeGain.gain.cancelScheduledValues(tNow);
+                  edgeGain.gain.setTargetAtTime(0.0001, tNow, 0.008);
+                  bodyGain.gain.cancelScheduledValues(tNow);
+                  bodyGain.gain.setTargetAtTime(0.0001, tNow, 0.012);
+                  settleGain.gain.cancelScheduledValues(tNow);
+                  settleGain.gain.setTargetAtTime(0.0001, tNow, 0.012);
+                  edgeSrc.stop(tNow + 0.035);
+                  bodySrc.stop(tNow + 0.045);
+                  settleSrc.stop(tNow + 0.045);
+                } catch (e) {}
+              }
+            };
+            activeVoices.push(voiceHandle);
+
+            edgeSrc.start(now);
+            edgeSrc.stop(now + 0.055 * durScale);
+            bodySrc.start(now);
+            bodySrc.stop(stopAt);
+            settleSrc.start(settleStart);
+            settleSrc.stop(stopAt);
+
+            bodySrc.onended = function () {
+              var idx = activeVoices.indexOf(voiceHandle);
+              if (idx !== -1) activeVoices.splice(idx, 1);
+              try {
+                edgeSrc.disconnect();
+                edgeFilter.disconnect();
+                edgeGain.disconnect();
+                bodySrc.disconnect();
+                bodyBand.disconnect();
+                bodyWarmth.disconnect();
+                bodyGain.disconnect();
+                settleSrc.disconnect();
+                settleFilter.disconnect();
+                settleGain.disconnect();
+              } catch (e) {}
+            };
           } catch (err) {}
         }
 
@@ -1971,6 +2201,17 @@ export function generateStandaloneFlipbookHtml(
           }
 
           // 5. Blank Endpaper / Inside Leaf Face
+          if (faceData.id === "p-inside-back-blank") {
+            return (
+              "<div class='leaf-face " +
+              sideClass +
+              "'>" +
+              "<div class='page-content-wrapper' style='background:var(--page-bg,#ffffff);'></div>" +
+              "<div class='leaf-lighting-overlay'></div>" +
+              "</div>"
+            );
+          }
+
           if (
             faceData.template === "blank" ||
             (!faceData.imageUrl &&
@@ -2282,6 +2523,8 @@ export function generateStandaloneFlipbookHtml(
           var container = document.getElementById("book-container");
           if (!container || !window.PageFlip) return;
 
+          if (window.__cancelMobileBookRotate) window.__cancelMobileBookRotate();
+
           if (pageFlipInstance) {
             try {
               pageFlipInstance.destroy();
@@ -2293,7 +2536,24 @@ export function generateStandaloneFlipbookHtml(
           var rawPages = bookProject.pages || [];
           var pages = rawPages.slice();
 
-          if (!isMobile) {
+          if (isMobile) {
+            // Mobile Portrait: keep a clean blank inside-back flyleaf before the outer Back Cover
+            // so turning forward rotates the entire book in 3D to show the outer Back Cover.
+            var lastP = pages[pages.length - 1];
+            var prevP = pages[pages.length - 2];
+            if (pages.length > 1 && lastP && lastP.template === "cover-back" && (!prevP || prevP.template !== "blank")) {
+              var lastBackMob = pages.pop();
+              pages.push({
+                id: "p-inside-back-blank",
+                template: "blank",
+                title: "",
+                subtitle: "",
+                headerTag: "",
+                footerNote: "",
+              });
+              pages.push(lastBackMob);
+            }
+          } else {
             // Ensure total page count on desktop 2-page spread is even so the last page
             // always closes as a solo Back Cover with nothing behind it on the right side
             if (pages.length > 1 && pages.length % 2 !== 0) {
@@ -2312,6 +2572,7 @@ export function generateStandaloneFlipbookHtml(
 
           totalPagesCount = pages.length;
           if (totalPagesCount === 0) return;
+          lastPageIsBackCover = !!(pages[totalPagesCount - 1] && pages[totalPagesCount - 1].template === "cover-back");
 
           if (!hasInitializedPage && initialTargetPage > 0) {
             hasInitializedPage = true;
@@ -2331,7 +2592,7 @@ export function generateStandaloneFlipbookHtml(
             currentPageH +
             'px;position:relative;"></div>' +
             (isMobile
-              ? '<div style="position:absolute;top:0;bottom:0;left:0;width:14px;pointer-events:none;z-index:45;background:linear-gradient(to right, rgba(15,23,42,0.14) 0%, rgba(255,255,255,0.18) 38%, rgba(0,0,0,0) 100%);"></div>'
+              ? '<div id="mobile-spine-crease" style="position:absolute;top:0;bottom:0;left:0;width:14px;pointer-events:none;z-index:45;background:linear-gradient(to right, rgba(15,23,42,0.14) 0%, rgba(255,255,255,0.18) 38%, rgba(0,0,0,0) 100%);"></div>'
               : "");
 
           var mountEl = document.getElementById("stf-mount");
@@ -2339,6 +2600,7 @@ export function generateStandaloneFlipbookHtml(
           var backCurl = {
             rafId: null,
             active: false,
+            commitOnEnd: false,
             targetIdx: 0,
             corner: "bottom",
             prog: 0,
@@ -2434,14 +2696,28 @@ export function generateStandaloneFlipbookHtml(
               }
             }
             backCurl.active = false;
+            backCurl.commitOnEnd = false;
             backCurl.calc = null;
             backCurl.prevPage = null;
             backCurl.currPage = null;
             backCurl.tempFlap = null;
           }
 
+          function finishActiveBackCurlIfCommit() {
+            if (!backCurl.active) return;
+            var shouldCommit = backCurl.commitOnEnd;
+            var targetIdx = backCurl.targetIdx;
+            stopBackCurlCleanup(shouldCommit ? targetIdx : currentPageIndex);
+            if (shouldCommit) {
+              currentPageIndex = targetIdx;
+              updateNavButtons();
+              updateBookCoverPosition();
+            }
+          }
+
           function startBackCurl(targetIdx, corner, isDrag) {
             if (!render || !pageCollection || !fc || !CalcCtor) return false;
+            finishActiveBackCurlIfCommit();
             var cur = currentPageIndex;
             if (targetIdx < 0 || cur <= 0 || targetIdx >= cur) return false;
 
@@ -2538,6 +2814,10 @@ export function generateStandaloneFlipbookHtml(
               cancelAnimationFrame(backCurl.rafId);
               backCurl.rafId = null;
             }
+            backCurl.commitOnEnd = !!commitOnEnd;
+            if (commitOnEnd && fc && fc.setState) {
+              fc.setState("flipping");
+            }
             var targetIdx = backCurl.targetIdx;
             var startIdx = currentPageIndex;
             var duration = Math.max(220, Math.round(680 * Math.abs(toProg - fromProg)));
@@ -2567,21 +2847,254 @@ export function generateStandaloneFlipbookHtml(
             backCurl.rafId = requestAnimationFrame(step);
           }
 
+          // Mobile Portrait Whole-Book 3D Rotation (Blank Inside-Back <-> Back Cover)
+          var isLastBackRotateEnabled =
+            isMobile &&
+            pageElements.length >= 2 &&
+            pages[pageElements.length - 1] &&
+            pages[pageElements.length - 1].template === "cover-back";
+          var preLastIdx = pageElements.length - 2;
+          var lastIdx = pageElements.length - 1;
+
+          var bookRotate = {
+            rafId: null,
+            active: false,
+            commitOnEnd: false,
+            targetIdx: 0,
+            prog: 0,
+            stageEl: null,
+            cardEl: null,
+            frontShadeEl: null,
+            backShadeEl: null,
+          };
+
+          function cleanupBookRotate(restoreIdx) {
+            if (bookRotate.rafId !== null) {
+              cancelAnimationFrame(bookRotate.rafId);
+              bookRotate.rafId = null;
+            }
+            if (bookRotate.stageEl && bookRotate.stageEl.parentElement) {
+              bookRotate.stageEl.parentElement.removeChild(bookRotate.stageEl);
+            }
+            container.classList.remove("is-book-rotating");
+            mountEl.style.visibility = "";
+
+            if (bookRotate.active && typeof restoreIdx === "number") {
+              try {
+                pf.turnToPage(restoreIdx);
+              } catch (e) {}
+              if (render && render.drawFrame) render.drawFrame();
+            }
+            isAnimating = false;
+            bookRotate.active = false;
+            bookRotate.commitOnEnd = false;
+            bookRotate.stageEl = null;
+            bookRotate.cardEl = null;
+            bookRotate.frontShadeEl = null;
+            bookRotate.backShadeEl = null;
+            updateBookCoverPosition();
+          }
+
+          function finishActiveBookRotateIfCommit() {
+            if (!bookRotate.active) return;
+            var tIdx = bookRotate.targetIdx;
+            var shouldCommit = bookRotate.commitOnEnd;
+            if (shouldCommit) {
+              cleanupBookRotate(tIdx);
+              currentPageIndex = tIdx;
+              updateNavButtons();
+              updateBookCoverPosition();
+            } else {
+              cleanupBookRotate(currentPageIndex);
+            }
+          }
+
+          function applyBookRotateFrame(rawProg) {
+            if (!bookRotate.active || !bookRotate.cardEl) return;
+            var p = Math.max(0, Math.min(1, rawProg));
+            bookRotate.prog = p;
+            var angleY = -180 * p;
+            var liftSin = Math.sin(p * Math.PI);
+            var scale = 1 - 0.055 * liftSin;
+            var tz = liftSin * 28;
+            var tiltX = liftSin * 2.5;
+            bookRotate.cardEl.style.transform =
+              "translateZ(" +
+              tz.toFixed(1) +
+              "px) scale(" +
+              scale.toFixed(4) +
+              ") rotateX(" +
+              tiltX.toFixed(2) +
+              "deg) rotateY(" +
+              angleY.toFixed(2) +
+              "deg)";
+
+            var shadowY = Math.round(12 + liftSin * 22);
+            var shadowBlur = Math.round(24 + liftSin * 36);
+            var shadowAlpha = (0.16 + liftSin * 0.24).toFixed(3);
+            bookRotate.cardEl.style.boxShadow =
+              "0 " + shadowY + "px " + shadowBlur + "px rgba(15, 23, 42, " + shadowAlpha + ")";
+
+            if (bookRotate.frontShadeEl) {
+              var frontDark = Math.min(0.28, p * 0.56);
+              bookRotate.frontShadeEl.style.background = "rgba(15, 23, 42, " + frontDark.toFixed(3) + ")";
+            }
+            if (bookRotate.backShadeEl) {
+              var backDark = Math.min(0.28, (1 - p) * 0.56);
+              bookRotate.backShadeEl.style.background = "rgba(15, 23, 42, " + backDark.toFixed(3) + ")";
+            }
+          }
+
+          function cloneFaceClean(src) {
+            var c = src.cloneNode(true);
+            c.style.cssText =
+              "display: block; position: relative; width: 100%; height: 100%; left: 0; top: 0; margin: 0; clip-path: none; -webkit-clip-path: none; transform: none;";
+            return c;
+          }
+
+          function startBookRotate(targetIdx) {
+            if (!isLastBackRotateEnabled) return false;
+            finishActiveBackCurlIfCommit();
+            finishActiveBookRotateIfCommit();
+            if (fc && fc.getCalculation && fc.getCalculation()) {
+              if (render && render.finishAnimation) render.finishAnimation();
+              if (fc.reset) fc.reset();
+            }
+            if (!pageElements[preLastIdx] || !pageElements[lastIdx]) return false;
+
+            var stageEl = document.createElement("div");
+            stageEl.className = "mobile-book-flip-stage";
+            var cardEl = document.createElement("div");
+            cardEl.className = "mobile-book-flip-card";
+
+            var frontFace = document.createElement("div");
+            frontFace.className = "mobile-book-flip-face mobile-book-flip-face--front";
+            frontFace.appendChild(cloneFaceClean(pageElements[preLastIdx]));
+            var frontSpine = document.createElement("div");
+            frontSpine.style.cssText =
+              "position:absolute;top:0;bottom:0;left:0;width:14px;pointer-events:none;z-index:20;background:linear-gradient(to right, rgba(15,23,42,0.16) 0%, rgba(255,255,255,0.18) 38%, rgba(0,0,0,0) 100%);";
+            frontFace.appendChild(frontSpine);
+            var frontShade = document.createElement("div");
+            frontShade.className = "mobile-book-flip-shade";
+            frontFace.appendChild(frontShade);
+
+            var backFace = document.createElement("div");
+            backFace.className = "mobile-book-flip-face mobile-book-flip-face--back";
+            backFace.appendChild(cloneFaceClean(pageElements[lastIdx]));
+            var backSpine = document.createElement("div");
+            backSpine.style.cssText =
+              "position:absolute;top:0;bottom:0;right:0;width:16px;pointer-events:none;z-index:20;background:linear-gradient(to left, rgba(15,23,42,0.22) 0%, rgba(255,255,255,0.14) 38%, rgba(0,0,0,0) 100%);";
+            backFace.appendChild(backSpine);
+            var backShade = document.createElement("div");
+            backShade.className = "mobile-book-flip-shade";
+            backFace.appendChild(backShade);
+
+            cardEl.appendChild(frontFace);
+            cardEl.appendChild(backFace);
+            stageEl.appendChild(cardEl);
+            container.classList.add("is-book-rotating");
+            container.appendChild(stageEl);
+            mountEl.style.visibility = "hidden";
+            isAnimating = true;
+            updateBookCoverPosition();
+
+            bookRotate.active = true;
+            bookRotate.commitOnEnd = false;
+            bookRotate.targetIdx = targetIdx;
+            bookRotate.prog = targetIdx === lastIdx ? 0 : 1;
+            bookRotate.stageEl = stageEl;
+            bookRotate.cardEl = cardEl;
+            bookRotate.frontShadeEl = frontShade;
+            bookRotate.backShadeEl = backShade;
+            return true;
+          }
+
+          function animateBookRotate(fromProg, toProg, commitOnEnd) {
+            if (bookRotate.rafId !== null) {
+              cancelAnimationFrame(bookRotate.rafId);
+              bookRotate.rafId = null;
+            }
+            bookRotate.commitOnEnd = !!commitOnEnd;
+            var targetIdx = bookRotate.targetIdx;
+            var startIdx = currentPageIndex;
+            var duration = Math.max(240, Math.round(640 * Math.abs(toProg - fromProg)));
+            var startTime = performance.now();
+
+            function step(now) {
+              var t = Math.min(1, (now - startTime) / duration);
+              var eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2.2) / 2;
+              var prog = fromProg + (toProg - fromProg) * eased;
+              applyBookRotateFrame(prog);
+
+              if (t < 1) {
+                bookRotate.rafId = requestAnimationFrame(step);
+              } else {
+                bookRotate.rafId = null;
+                var finalIdx = commitOnEnd ? targetIdx : startIdx;
+                cleanupBookRotate(finalIdx);
+                if (commitOnEnd) {
+                  currentPageIndex = targetIdx;
+                  updateNavButtons();
+                  updateBookCoverPosition();
+                }
+              }
+            }
+
+            applyBookRotateFrame(fromProg);
+            bookRotate.rafId = requestAnimationFrame(step);
+          }
+
+          function triggerBookRotateForward() {
+            if (!isLastBackRotateEnabled || currentPageIndex !== preLastIdx) return false;
+            if (startBookRotate(lastIdx)) {
+              animateBookRotate(0, 1, true);
+              return true;
+            }
+            return false;
+          }
+
+          function triggerBookRotateBack() {
+            if (!isLastBackRotateEnabled || currentPageIndex !== lastIdx) return false;
+            if (startBookRotate(preLastIdx)) {
+              animateBookRotate(1, 0, true);
+              return true;
+            }
+            return false;
+          }
+
+          window.__cancelMobileBookRotate = function () {
+            cleanupBookRotate(currentPageIndex);
+          };
+
           window.__cancelMobileBackCurl = function () {
             stopBackCurlCleanup(currentPageIndex);
+            cleanupBookRotate(currentPageIndex);
+          };
+
+          window.__finishMobileBackCurlIfActive = function () {
+            finishActiveBackCurlIfCommit();
+            finishActiveBookRotateIfCommit();
           };
 
           window.__triggerMobileSpinePrev = function (corner) {
             if (!corner) corner = "bottom";
-            if (currentPageIndex <= 0) return;
             var now = Date.now();
-            if (now - lastFlipTime < 280) return;
+            if (now - lastFlipTime < 75) return;
+            finishActiveBackCurlIfCommit();
+            finishActiveBookRotateIfCommit();
+            if (currentPageIndex <= 0) return;
+            var isRapid = now - lastFlipTime < 220;
             lastFlipTime = now;
+            if (isLastBackRotateEnabled && currentPageIndex === lastIdx) {
+              playPageTurnSound(isRapid ? 1.25 : 1);
+              triggerBookRotateBack();
+              return;
+            }
             if (startBackCurl(currentPageIndex - 1, corner, false)) {
-              playPageTurnSound();
+              playPageTurnSound(isRapid ? 1.25 : 1);
               animateBackCurl(0.02, 1, true);
             } else {
-              playPageTurnSound();
+              playPageTurnSound(isRapid ? 1.25 : 1);
               pf.flipPrev(corner);
             }
           };
@@ -2613,11 +3126,13 @@ export function generateStandaloneFlipbookHtml(
               isTouch: false,
               startPt: { x: 0, y: 0 },
               startTime: 0,
+              forwardShiftX: 0,
               mode: "pending",
             };
 
             function startPortraitPress(pt, isTouch) {
-              if (backCurl.rafId !== null) return;
+              warmUpAudio();
+              if (backCurl.rafId !== null || bookRotate.rafId !== null) return;
               pGesture.active = true;
               pGesture.isTouch = isTouch;
               pGesture.startPt = pt;
@@ -2628,7 +3143,7 @@ export function generateStandaloneFlipbookHtml(
 
             function movePortraitPress(pt, isTouch) {
               if (!pGesture.active) {
-                if (!isTouch && !backCurl.active) ui.app.userMove(pt, false);
+                if (!isTouch && !backCurl.active && !bookRotate.active) ui.app.userMove(pt, false);
                 return;
               }
               var pw = (render && render.getRect && render.getRect().pageWidth) || currentPageW;
@@ -2639,7 +3154,15 @@ export function generateStandaloneFlipbookHtml(
               if (pGesture.mode === "pending") {
                 if (Math.hypot(dx, dy) > 6) {
                   if (dx > 0) {
-                    if (currentPageIndex > 0) {
+                    if (isLastBackRotateEnabled && currentPageIndex === lastIdx) {
+                      pGesture.mode = "book-rotate-back";
+                      ui.app.isUserTouch = false;
+                      ui.app.isUserMove = false;
+                      if (startBookRotate(preLastIdx)) {
+                        var bProg = 1 - Math.max(0.01, Math.min(0.99, dx / (pw * 0.72)));
+                        applyBookRotateFrame(bProg);
+                      }
+                    } else if (currentPageIndex > 0) {
                       pGesture.mode = "back-drag";
                       ui.app.isUserTouch = false;
                       ui.app.isUserMove = false;
@@ -2648,9 +3171,23 @@ export function generateStandaloneFlipbookHtml(
                         var initProg = Math.max(0.02, Math.min(0.99, dx / (pw * 0.72)));
                         applyBackCurlFrame(initProg);
                       }
+                    } else {
+                      pGesture.mode = "boundary";
                     }
                   } else {
-                    if (currentPageIndex < pages.length - 1) {
+                    if (fc && fc.getState && fc.getState() === "flipping" && fc.getCalculation && fc.getCalculation()) {
+                      if (render && render.finishAnimation) render.finishAnimation();
+                      if (fc.reset) fc.reset();
+                    }
+                    if (isLastBackRotateEnabled && currentPageIndex === preLastIdx) {
+                      pGesture.mode = "book-rotate-forward";
+                      ui.app.isUserTouch = false;
+                      ui.app.isUserMove = false;
+                      if (startBookRotate(lastIdx)) {
+                        var fProg = Math.max(0.01, Math.min(0.99, -dx / (pw * 0.72)));
+                        applyBookRotateFrame(fProg);
+                      }
+                    } else if (currentPageIndex < pages.length - 1) {
                       pGesture.mode = "forward";
                       var edgeOriginX = Math.max(pGesture.startPt.x, pw - 6);
                       pGesture.forwardShiftX = edgeOriginX - pGesture.startPt.x;
@@ -2659,9 +3196,27 @@ export function generateStandaloneFlipbookHtml(
                         { x: Math.max(-pw, pt.x + (pGesture.forwardShiftX || 0)), y: pt.y },
                         isTouch
                       );
+                    } else {
+                      pGesture.mode = "boundary";
                     }
                   }
                 }
+                return;
+              }
+
+              if (pGesture.mode === "boundary") {
+                return;
+              }
+
+              if (pGesture.mode === "book-rotate-forward" && bookRotate.active) {
+                var rFProg = Math.max(0.01, Math.min(0.99, -dx / (pw * 0.72)));
+                applyBookRotateFrame(rFProg);
+                return;
+              }
+
+              if (pGesture.mode === "book-rotate-back" && bookRotate.active) {
+                var rBProg = 1 - Math.max(0.01, Math.min(0.99, dx / (pw * 0.72)));
+                applyBookRotateFrame(rBProg);
                 return;
               }
 
@@ -2687,15 +3242,50 @@ export function generateStandaloneFlipbookHtml(
               pGesture.active = false;
               pGesture.mode = "pending";
 
+              if (mode === "boundary") {
+                return;
+              }
+
               var pw = (render && render.getRect && render.getRect().pageWidth) || currentPageW;
               var ph = (render && render.getRect && render.getRect().height) || currentPageH;
               var dx = pt.x - startPt.x;
               var dt = Date.now() - startTime;
 
+              if (mode === "book-rotate-forward" && bookRotate.active) {
+                var rfFrac = Math.max(0, Math.min(1, -dx / (pw * 0.72)));
+                var rfCommit = rfFrac >= 0.32 || (-dx > 22 && dt < 340);
+                if (rfCommit) {
+                  var rfNow = Date.now();
+                  var rfRapid = rfNow - lastFlipTime < 220;
+                  lastFlipTime = rfNow;
+                  playPageTurnSound(rfRapid ? 1.25 : 1);
+                }
+                animateBookRotate(bookRotate.prog, rfCommit ? 1 : 0, rfCommit);
+                return;
+              }
+
+              if (mode === "book-rotate-back" && bookRotate.active) {
+                var rbFrac = Math.max(0, Math.min(1, dx / (pw * 0.72)));
+                var rbCommit = rbFrac >= 0.32 || (dx > 22 && dt < 340);
+                if (rbCommit) {
+                  var rbNow = Date.now();
+                  var rbRapid = rbNow - lastFlipTime < 220;
+                  lastFlipTime = rbNow;
+                  playPageTurnSound(rbRapid ? 1.25 : 1);
+                }
+                animateBookRotate(bookRotate.prog, rbCommit ? 0 : 1, rbCommit);
+                return;
+              }
+
               if (mode === "back-drag" && backCurl.active) {
                 var dragFrac = Math.max(0, Math.min(1, dx / (pw * 0.72)));
                 var shouldCommit = dragFrac >= 0.32 || (dx > 22 && dt < 340);
-                if (shouldCommit) playPageTurnSound();
+                if (shouldCommit) {
+                  var bNow = Date.now();
+                  var bRapid = bNow - lastFlipTime < 220;
+                  lastFlipTime = bNow;
+                  playPageTurnSound(bRapid ? 1.25 : 1);
+                }
                 animateBackCurl(backCurl.prog, shouldCommit ? 1 : 0, shouldCommit);
                 return;
               }
@@ -2710,6 +3300,10 @@ export function generateStandaloneFlipbookHtml(
                   fc.getCalculation &&
                   fc.getCalculation()
                 ) {
+                  var fNow = Date.now();
+                  var fRapid = fNow - lastFlipTime < 220;
+                  lastFlipTime = fNow;
+                  playPageTurnSound(fRapid ? 1.25 : 1);
                   var pos = fc.getCalculation().getPosition();
                   var bounds = fc.getBoundsRect();
                   var targetY = fc.getCalculation().getCorner() === "bottom" ? bounds.height : 0;
@@ -2726,13 +3320,25 @@ export function generateStandaloneFlipbookHtml(
               if (startPt.x <= pw * 0.45) {
                 window.__triggerMobileSpinePrev(corner);
               } else {
+                finishActiveBackCurlIfCommit();
+                finishActiveBookRotateIfCommit();
+                if (currentPageIndex >= pages.length - 1) return;
                 if (fc && fc.getCalculation && fc.getCalculation()) {
                   if (render && render.finishAnimation) render.finishAnimation();
                   if (fc.reset) fc.reset();
                 }
+                var tNow = Date.now();
+                if (tNow - lastFlipTime < 75) return;
+                var tRapid = tNow - lastFlipTime < 220;
+                lastFlipTime = tNow;
+                playPageTurnSound(tRapid ? 1.25 : 1);
                 ui.app.isUserTouch = false;
                 ui.app.isUserMove = false;
-                ui.app.flipNext(corner);
+                if (isLastBackRotateEnabled && currentPageIndex === preLastIdx) {
+                  triggerBookRotateForward();
+                } else {
+                  ui.app.flipNext(corner);
+                }
               }
             }
 
@@ -3101,6 +3707,14 @@ export function generateStandaloneFlipbookHtml(
                 this.render.finishAnimation();
                 this.reset();
               }
+              if (this.calc === null) {
+                var bookPos = this.render.convertToBook(globalPos);
+                var dir = this.getDirectionByPoint(bookPos);
+                if (!this.checkDirection(dir)) {
+                  this.setState("read");
+                  return;
+                }
+              }
               origFold(globalPos);
             };
 
@@ -3124,6 +3738,12 @@ export function generateStandaloneFlipbookHtml(
                 var bounds = this.getBoundsRect();
                 var targetY = this.calc.getCorner() === "bottom" ? bounds.height : 0;
                 if (pos.x <= bounds.pageWidth * 0.55) {
+                  var sNow = Date.now();
+                  if (sNow - lastFlipTime > 45) {
+                    var sRapid = sNow - lastFlipTime < 220;
+                    lastFlipTime = sNow;
+                    playPageTurnSound(sRapid ? 1.25 : 1);
+                  }
                   this.animateFlippingTo(pos, { x: -bounds.pageWidth, y: targetY }, true);
                 } else {
                   this.animateFlippingTo(pos, { x: bounds.pageWidth, y: targetY }, false);
@@ -3148,6 +3768,10 @@ export function generateStandaloneFlipbookHtml(
             fc.flipNext = function (corner) {
               if (!corner) corner = "bottom";
               if (this.render.getOrientation() === "portrait") {
+                if (isLastBackRotateEnabled && currentPageIndex === preLastIdx) {
+                  triggerBookRotateForward();
+                  return;
+                }
                 var spreads = pageCollection.getSpread();
                 if (pageCollection.getCurrentSpreadIndex() >= spreads.length - 1) return;
                 var b = this.render.boundsRect || this.getBoundsRect();
@@ -3174,9 +3798,10 @@ export function generateStandaloneFlipbookHtml(
               updateBookCoverPosition();
               if (state === "flipping") {
                 var now = Date.now();
-                if (now - lastFlipTime > 250) {
+                if (now - lastFlipTime > 45) {
+                  var isRapid = now - lastFlipTime < 220;
                   lastFlipTime = now;
-                  playPageTurnSound();
+                  playPageTurnSound(isRapid ? 1.25 : 1);
                 }
               }
             } else if (state === "read") {
@@ -3221,6 +3846,29 @@ export function generateStandaloneFlipbookHtml(
             container.classList.remove("is-cover-closed");
           } else {
             container.classList.remove("is-cover-closed", "is-back-closed");
+          }
+
+          var creaseEl = document.getElementById("mobile-spine-crease");
+          if (creaseEl) {
+            var isMobileClosedBack =
+              isMobile &&
+              lastPageIsBackCover &&
+              totalPagesCount > 1 &&
+              currentPageIndex >= totalPagesCount - 1 &&
+              !isAnimating;
+            if (isMobileClosedBack) {
+              creaseEl.style.left = "auto";
+              creaseEl.style.right = "0";
+              creaseEl.style.width = "16px";
+              creaseEl.style.background =
+                "linear-gradient(to left, rgba(15,23,42,0.22) 0%, rgba(255,255,255,0.14) 38%, rgba(0,0,0,0) 100%)";
+            } else {
+              creaseEl.style.left = "0";
+              creaseEl.style.right = "auto";
+              creaseEl.style.width = "14px";
+              creaseEl.style.background =
+                "linear-gradient(to right, rgba(15,23,42,0.14) 0%, rgba(255,255,255,0.18) 38%, rgba(0,0,0,0) 100%)";
+            }
           }
         }
 
@@ -3355,13 +4003,15 @@ export function generateStandaloneFlipbookHtml(
         }
 
         // Public Navigation Functions
-        var lastFlipTime = 0;
         window.flipNext = function () {
           if (!pageFlipInstance) return;
           var now = Date.now();
-          if (now - lastFlipTime < 280 || isAtLastSpread()) return;
+          if (now - lastFlipTime < 75) return;
+          if (window.__finishMobileBackCurlIfActive) window.__finishMobileBackCurlIfActive();
+          if (isAtLastSpread()) return;
+          var isRapid = now - lastFlipTime < 220;
           lastFlipTime = now;
-          playPageTurnSound();
+          playPageTurnSound(isRapid ? 1.25 : 1);
           pageFlipInstance.flipNext("bottom");
         };
 
@@ -3372,9 +4022,10 @@ export function generateStandaloneFlipbookHtml(
             return;
           }
           var now = Date.now();
-          if (now - lastFlipTime < 280 || currentPageIndex <= 0) return;
+          if (now - lastFlipTime < 75 || currentPageIndex <= 0) return;
+          var isRapid = now - lastFlipTime < 220;
           lastFlipTime = now;
-          playPageTurnSound();
+          playPageTurnSound(isRapid ? 1.25 : 1);
           pageFlipInstance.flipPrev("bottom");
         };
 
@@ -3383,7 +4034,9 @@ export function generateStandaloneFlipbookHtml(
           var clamped = Math.max(0, Math.min(totalPagesCount - 1, targetIdx));
           if (clamped === currentPageIndex) return;
           if (window.__cancelMobileBackCurl) window.__cancelMobileBackCurl();
-          playPageTurnSound();
+          if (window.__cancelMobileBookRotate) window.__cancelMobileBookRotate();
+          lastFlipTime = Date.now();
+          playPageTurnSound(1);
           pageFlipInstance.turnToPage(clamped);
           currentPageIndex = clamped;
           updateNavButtons();
@@ -3574,7 +4227,7 @@ export function generateStandaloneFlipbookHtml(
           function (e) {
             e.preventDefault();
             var now = Date.now();
-            if (now - lastWheelTime < 420) return;
+            if (now - lastWheelTime < 160) return;
 
             var delta = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
             if (Math.abs(delta) > 18) {
