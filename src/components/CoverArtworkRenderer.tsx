@@ -147,19 +147,19 @@ export const CoverArtworkRenderer: React.FC<CoverArtworkRendererProps> = ({
 
       {/* 1. Realistic 3D Hardcover Spine Binding & French Hinge Groove (Left Edge) */}
       <div
-        className="absolute inset-y-0 left-0 w-[24px] pointer-events-none z-10"
+        className="absolute inset-y-0 left-0 w-[18px] pointer-events-none z-10"
         style={{
           background:
-            'linear-gradient(to right, rgba(0,0,0,0.72) 0%, rgba(255,255,255,0.22) 18%, rgba(255,255,255,0.05) 38%, rgba(0,0,0,0.58) 68%, rgba(0,0,0,0.28) 76%, rgba(255,255,255,0.18) 84%, transparent 100%)',
+            'linear-gradient(to right, rgba(0,0,0,0.48) 0%, rgba(255,255,255,0.16) 20%, rgba(255,255,255,0.03) 40%, rgba(0,0,0,0.34) 68%, rgba(0,0,0,0.14) 78%, rgba(255,255,255,0.12) 86%, transparent 100%)',
         }}
       />
 
       {/* 2. Classic Raised Spine Binding Cords (Subtle Horizontal Ribs on Spine) */}
       <div
-        className="absolute inset-y-0 left-0 w-[15px] pointer-events-none z-10 opacity-45"
+        className="absolute inset-y-0 left-0 w-[11px] pointer-events-none z-10 opacity-35"
         style={{
           backgroundImage:
-            'repeating-linear-gradient(to bottom, transparent 0%, transparent 16%, rgba(0,0,0,0.55) 16.8%, rgba(255,255,255,0.28) 17.5%, rgba(0,0,0,0.4) 18.2%, transparent 19%)',
+            'repeating-linear-gradient(to bottom, transparent 0%, transparent 16%, rgba(0,0,0,0.45) 16.8%, rgba(255,255,255,0.22) 17.5%, rgba(0,0,0,0.32) 18.2%, transparent 19%)',
         }}
       />
 

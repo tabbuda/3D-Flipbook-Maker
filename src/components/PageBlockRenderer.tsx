@@ -647,12 +647,31 @@ export const PageBlockRenderer: React.FC<PageBlockRendererProps> = ({
       );
 
     case 'button-cta':
+      if (block.buttonTargetPage && block.buttonTargetPage > 0) {
+        return (
+          <div className="my-3 text-center">
+            <button
+              type="button"
+              data-book-page={block.buttonTargetPage}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold tracking-wide shadow-sm cursor-pointer border-0"
+              style={{
+                backgroundColor: accent,
+                color: '#ffffff',
+              }}
+            >
+              <span>{block.buttonLabel || 'Go to Page'}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      }
       return (
         <div className="my-3 text-center">
           <a
             href={block.buttonLink || undefined}
             target={block.buttonLink ? '_blank' : undefined}
             rel={block.buttonLink ? 'noopener noreferrer' : undefined}
+            data-book-link={block.buttonLink || ''}
             data-pdf-link={block.buttonLink || ''}
             onClick={(e) => {
               if (!block.buttonLink) e.preventDefault();

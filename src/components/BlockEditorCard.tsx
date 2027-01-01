@@ -848,10 +848,68 @@ export const BlockEditorCard: React.FC<BlockEditorCardProps> = ({
                   type="text"
                   value={block.buttonLabel || ''}
                   onChange={(e) => handleChange('buttonLabel', e.target.value)}
-                  placeholder="Explore Interactive Spread"
+                  placeholder="Explore More"
                   className="w-full px-2.5 py-1.5 bg-neutral-950 border border-neutral-700 rounded-lg text-neutral-100 focus:outline-none focus:border-emerald-500 font-semibold"
                 />
               </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleChange('buttonTargetPage', 0)}
+                  className={`py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    !block.buttonTargetPage
+                      ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
+                      : 'bg-neutral-950 border-neutral-700 text-neutral-400 hover:text-neutral-200'
+                  }`}
+                >
+                  External Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdate({
+                      ...block,
+                      buttonTargetPage: block.buttonTargetPage || 2,
+                    })
+                  }
+                  className={`py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    block.buttonTargetPage && block.buttonTargetPage > 0
+                      ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
+                      : 'bg-neutral-950 border-neutral-700 text-neutral-400 hover:text-neutral-200'
+                  }`}
+                >
+                  Jump to Page
+                </button>
+              </div>
+              {block.buttonTargetPage && block.buttonTargetPage > 0 ? (
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-400 mb-1">
+                    Target Page #
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={block.buttonTargetPage}
+                    onChange={(e) =>
+                      handleChange('buttonTargetPage', Math.max(1, parseInt(e.target.value, 10) || 1))
+                    }
+                    className="w-full px-2.5 py-1.5 bg-neutral-950 border border-neutral-700 rounded-lg text-neutral-100 text-xs font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-400 mb-1">
+                    Link URL
+                  </label>
+                  <input
+                    type="url"
+                    value={block.buttonLink || ''}
+                    onChange={(e) => handleChange('buttonLink', e.target.value)}
+                    placeholder="https://example.com"
+                    className="w-full px-2.5 py-1.5 bg-neutral-950 border border-neutral-700 rounded-lg text-neutral-100 text-xs focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              )}
             </div>
           )}
 

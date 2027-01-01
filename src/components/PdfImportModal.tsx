@@ -1,7 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { BookProject, CoverThemeId } from '../types/flipbook';
 import { COVER_THEMES } from '../constants/templates';
-import { inspectPdfFile, convertPdfToFlipbook, PdfMetadata } from '../utils/pdfToFlipbook';
+import {
+  inspectPdfFile,
+  convertPdfToFlipbook,
+  formatBytes,
+  PdfCompressionStats,
+  PdfMetadata,
+} from '../utils/pdfToFlipbook';
 import { getLicenseInfo, getPlanLimits, onLicenseChange, canImportPdf, recordPdfImport, onUsageChange } from '../utils/licenseManager';
 import {
   FileText,
@@ -78,6 +84,7 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
     total: number;
     percent: number;
     statusText: string;
+    compressionStats?: PdfCompressionStats;
   }>({
     current: 0,
     total: 0,
@@ -155,13 +162,20 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
       });
 
       setRenderedThumbnails(result.thumbnails);
-      // Wait a moment so user sees 100% completion
+      setProgress({
+        current: endPage - startPage + 1,
+        total: endPage - startPage + 1,
+        percent: 100,
+        statusText: `Compressed ${result.compressionStats.savedPercent}% smaller (${formatBytes(result.compressionStats.originalBytes)} → ${formatBytes(result.compressionStats.compressedBytes)}) · Sharp ${result.compressionStats.codec}`,
+        compressionStats: result.compressionStats,
+      });
+      // Let user see the final compression savings briefly
       setTimeout(() => {
         setIsConverting(false);
         recordPdfImport();
         onImportComplete(result.project, importMode);
         onClose();
-      }, 500);
+      }, 950);
     } catch (err: any) {
       setError(err?.message || 'Conversion failed during page rendering.');
       setIsConverting(false);
@@ -563,6 +577,14 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
                   <span>Page {progress.current} of {progress.total}</span>
                   <span className="font-bold text-emerald-700">{progress.percent}%</span>
                 </div>
+                {progress.compressionStats && progress.compressionStats.originalBytes > 0 && (
+                  <div className="pt-1 text-[11px] font-semibold text-emerald-700">
+                    Smart {progress.compressionStats.codec}:{' '}
+                    {progress.compressionStats.savedPercent}% smaller (
+                    {formatBytes(progress.compressionStats.originalBytes)} →{' '}
+                    {formatBytes(progress.compressionStats.compressedBytes)})
+                  </div>
+                )}
               </div>
 
             </div>

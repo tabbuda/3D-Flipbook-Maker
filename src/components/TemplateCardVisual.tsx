@@ -1,89 +1,206 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { TemplatePreset } from '../types/flipbook';
 import { Eye, ArrowRight } from 'lucide-react';
 import { CoverArtworkRenderer } from './CoverArtworkRenderer';
+import { UltraMagazinePage } from './UltraMagazinePage';
+
+const ScaledUltraCover: React.FC<{ page: NonNullable<TemplatePreset['project']['pages'][0]> }> = ({
+  page,
+}) => {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.68);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.clientWidth;
+      if (w > 0) setScale(w / 400);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <div ref={wrapRef} className="w-full h-full relative overflow-hidden pointer-events-none select-none">
+      <div
+        style={{
+          width: '400px',
+          height: '533px',
+          transform: `scale(${scale})`,
+          transformOrigin: 'top left',
+        }}
+      >
+        <UltraMagazinePage page={page} pageNumber={1} />
+      </div>
+    </div>
+  );
+};
+
+const BOOK_SIGNATURES: Record<string, { main: string; script: string }> = {
+  'tpl-the-ultra-magazine': { main: 'TheUltra', script: 'Magazine' },
+  'tpl-digital-mastery': { main: 'Digital Mastery', script: 'Monograph' },
+  'tpl-vogue-fashion': { main: 'L’Atelier', script: 'Couture' },
+  'tpl-ai-tech': { main: 'Aurelian', script: 'Whitepaper' },
+  'tpl-gourmet-menu': { main: 'L’Étoile', script: 'Bistro' },
+  'tpl-architectural-digest': { main: 'Haven', script: 'Architecture' },
+  'tpl-mystic-storybook': { main: 'Enchanted', script: 'Storybook' },
+  'tpl-creative-agency': { main: 'Wild Horizons', script: 'Journal' },
+  'tpl-sakura-wedding': { main: 'Vertex', script: 'Report' },
+  'tpl-vintage-newspaper': { main: 'The Chronicle', script: 'Broadsheet' },
+  'tpl-scandi-catalog': { main: 'Nordic', script: 'Catalog' },
+  'tpl-corporate-brochure': { main: 'Metropolis', script: 'Annual' },
+  'tpl-artisan-cookbook': { main: 'Il Forno', script: 'Cookbook' },
+  'tpl-amalfi-guide': { main: 'Amalfi Coast', script: 'Travel Guide' },
+  'tpl-venture-pitch': { main: 'Nexus', script: 'Pitch Deck' },
+  'tpl-company-handbook': { main: 'Veridian', script: 'Handbook' },
+  'tpl-royal-invitation': { main: 'Balbianello', script: 'Invitation' },
+  'tpl-theatre-playbill': { main: 'Philharmonic', script: 'Programme' },
+  'tpl-manga-shonen': { main: 'Cyber Blade', script: 'Manga' },
+  'tpl-supercar-apex': { main: 'Apex GT-R', script: 'Catalog' },
+};
+
+function getBookSignature(template: TemplatePreset): { main: string; script: string } {
+  const mapped = BOOK_SIGNATURES[template.id];
+  if (mapped) return mapped;
+  const shortMain = template.title.split(/[:—–-]/)[0].trim();
+  const shortScript = template.categoryLabel.split(' ').slice(-1)[0] || 'Edition';
+  return { main: shortMain, script: shortScript };
+}
 
 interface TemplateCardVisualProps {
   template: TemplatePreset;
   onPreview: (template: TemplatePreset) => void;
   onSelect: (template: TemplatePreset) => void;
+  surface?: 'dark' | 'light';
 }
 
 export const TemplateCardVisual: React.FC<TemplateCardVisualProps> = ({
   template,
   onPreview,
   onSelect,
+  surface = 'dark',
 }) => {
+  const firstPage = template.project.pages?.[0];
+  const signature = getBookSignature(template);
+  const isLight = surface === 'light';
+
   return (
-    <div className="group flex flex-col bg-white rounded-3xl overflow-hidden transition-all duration-200 shadow-xs hover:shadow-lg hover:-translate-y-0.5">
-      {/* Cover Visual */}
-      <div className="relative aspect-[3/4] w-full overflow-hidden bg-slate-950">
-        <CoverArtworkRenderer
-          templateId={template.id}
-          title={template.title}
-          subtitle={template.description}
-          author={template.project.author}
-          headerTag={template.categoryLabel}
-          coverImageUrl={template.coverImageUrl}
-          isInteractiveCover={false}
-        />
+    <article className="group flex flex-col items-center">
+      {/* Floating Flat-Front Physical Book — zero outer card box */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label={`Preview ${template.title}`}
+        onClick={() => onPreview(template)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onPreview(template);
+          }
+        }}
+        className="relative w-full max-w-[268px] aspect-[3/4] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-4 focus-visible:ring-offset-[#29454f] transition-transform duration-300 ease-out group-hover:-translate-y-2.5 group-hover:scale-[1.025]"
+        style={{
+          borderRadius: '1px 3px 3px 1px',
+          boxShadow: isLight
+            ? '-14px 24px 36px -10px rgba(15, 23, 42, 0.34), -4px 8px 14px -4px rgba(15, 23, 42, 0.22)'
+            : '-16px 28px 40px -8px rgba(4, 12, 16, 0.62), -5px 10px 16px -4px rgba(4, 12, 16, 0.45)',
+        }}
+      >
+        {/* Book Cover Face */}
+        <div
+          className="relative w-full h-full overflow-hidden bg-slate-900"
+          style={{ borderRadius: '1px 3px 3px 1px' }}
+        >
+          {firstPage?.ultra ? (
+            <ScaledUltraCover page={firstPage} />
+          ) : (
+            <CoverArtworkRenderer
+              templateId={template.id}
+              title={template.title}
+              subtitle={template.description}
+              author={template.project.author}
+              headerTag={template.categoryLabel}
+              coverImageUrl={template.coverImageUrl}
+              isInteractiveCover={false}
+            />
+          )}
 
-        {/* Quick Hover Action Overlay */}
-        <div className="absolute inset-0 z-30 bg-slate-950/70 backdrop-blur-[2px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col items-center justify-center gap-2.5 p-5">
-          <button
-            onClick={() => onPreview(template)}
-            className="w-full max-w-[170px] flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition-colors cursor-pointer"
-          >
-            <Eye className="w-3.5 h-3.5 text-emerald-300" />
-            <span>Preview 3D</span>
-          </button>
+          {/* Realistic left spine hinge groove & soft edge highlight (skips ultra cover which already has 3D spine) */}
+          {!firstPage?.ultra && (
+            <>
+              <div
+                className="pointer-events-none absolute top-0 bottom-0 left-0 w-[16px] z-20"
+                style={{
+                  background:
+                    'linear-gradient(to right, rgba(0,0,0,0.34) 0%, rgba(255,255,255,0.16) 22%, rgba(0,0,0,0.22) 55%, rgba(255,255,255,0.08) 72%, rgba(0,0,0,0) 100%)',
+                }}
+              />
+              <div
+                className="pointer-events-none absolute inset-0 z-20"
+                style={{
+                  background:
+                    'linear-gradient(125deg, rgba(255,255,255,0.11) 0%, rgba(255,255,255,0) 40%, rgba(0,0,0,0.12) 100%)',
+                  boxShadow:
+                    'inset 0 1px 0 rgba(255,255,255,0.22), inset -1px 0 0 rgba(255,255,255,0.08), inset 0 -1px 2px rgba(0,0,0,0.28)',
+                }}
+              />
+            </>
+          )}
 
-          <button
-            onClick={() => onSelect(template)}
-            className="w-full max-w-[170px] flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer"
-          >
-            <span>Use Template</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Clean Metadata & Footer */}
-      <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between space-y-3 bg-white">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500">
-            <span className="text-emerald-800 font-semibold">{template.categoryLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{template.pageCount} Pages</span>
+          {/* Minimal Hover Action Strip */}
+          <div className="absolute inset-0 z-30 bg-[#0d1f26]/55 backdrop-blur-[1.5px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-end justify-center gap-2 p-4">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onPreview(template);
+              }}
+              className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold backdrop-blur-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Preview</span>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(template);
+              }}
+              className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-white text-[#172c34] hover:bg-emerald-100 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span>Use</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
-
-          <h3 className="text-sm sm:text-base font-bold text-slate-950 group-hover:text-emerald-800 transition-colors line-clamp-1">
-            {template.title}
-          </h3>
-
-          <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-            {template.description}
-          </p>
-        </div>
-
-        <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
-          <button
-            onClick={() => onPreview(template)}
-            className="text-xs text-slate-600 hover:text-slate-950 font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Eye className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Preview</span>
-          </button>
-
-          <button
-            onClick={() => onSelect(template)}
-            className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-emerald-700 text-slate-900 hover:text-white text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
-          >
-            <span>Use</span>
-            <ArrowRight className="w-3 h-3" />
-          </button>
         </div>
       </div>
-    </div>
+
+      {/* Minimal Stylish Signature Name Below Book */}
+      <button
+        type="button"
+        onClick={() => onPreview(template)}
+        className="mt-6 flex flex-col items-center text-center cursor-pointer group/label focus:outline-none focus-visible:underline"
+      >
+        <span
+          className={`text-[18px] sm:text-[19px] font-extrabold tracking-[-0.025em] leading-[1.02] transition-opacity duration-200 group-hover:opacity-100 ${
+            isLight ? 'text-slate-900 opacity-90' : 'text-white opacity-95'
+          }`}
+          style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
+        >
+          {signature.main}
+        </span>
+        <span
+          className={`text-[21px] sm:text-[22px] font-medium leading-[1.02] -mt-0.5 transition-opacity duration-200 group-hover:opacity-100 ${
+            isLight ? 'text-slate-600' : 'text-[#cbe0e5]/90'
+          }`}
+          style={{ fontFamily: "'Dancing Script', 'Playfair Display', serif" }}
+        >
+          {signature.script}
+        </span>
+      </button>
+    </article>
   );
 };

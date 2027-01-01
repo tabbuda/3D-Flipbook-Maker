@@ -82,7 +82,7 @@
   --shadow-book:
     0 24px 54px -12px rgba(9, 30, 22, 0.22),
     0 10px 24px -8px rgba(0, 0, 0, 0.1);
-  --book-radius: 6px;
+  --book-radius: 2px;
 
   /* Dynamic A4 Standard Aspect Ratio (1 : 1.4142 / Width : Height) */
   --page-w: 400px;
@@ -303,10 +303,7 @@ body.flipbook-fullscreen-active footer {
   width: calc(var(--page-w) * 2);
   height: var(--page-h);
   transform-style: preserve-3d;
-  transition:
-    transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1),
-    width 0.3s ease,
-    height 0.3s ease;
+  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
   border-radius: var(--book-radius);
   background: transparent;
   box-shadow: none;
@@ -318,14 +315,53 @@ body.flipbook-fullscreen-active footer {
     0 6px 16px -4px rgba(0, 0, 0, 0.08);
 }
 
+/* Seamless open Desktop center gutter (eliminates 1px DPR gap & double inner border) */
+.flipbook-container:not(.is-mobile) .stf__item.--left.--simple {
+  width: calc(var(--page-w) + 1px) !important;
+}
+
+.flipbook-container:not(.is-mobile) .stf__item.--left .flip-page-surface:not(.is-cover) {
+  border-right: none !important;
+  box-shadow:
+    inset -26px 0 30px -18px rgba(15, 20, 26, 0.14),
+    inset -42px 0 24px -28px rgba(255, 255, 255, 0.16);
+}
+
+.flipbook-container:not(.is-mobile) .stf__item.--right .flip-page-surface:not(.is-cover) {
+  border-left: none !important;
+  box-shadow:
+    inset 26px 0 30px -18px rgba(15, 20, 26, 0.14),
+    inset 42px 0 24px -28px rgba(255, 255, 255, 0.16);
+}
+
+/* Lightweight GPU-friendly matte paper sheen (no live SVG feTurbulence or mix-blend-mode lag) */
+.flip-page-surface {
+  contain: layout style;
+}
+
+.flip-page-surface:not(.is-cover)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+  opacity: 0.22;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(0, 0, 0, 0.015) 50%,
+    rgba(15, 23, 42, 0.03) 100%
+  );
+}
+
 /* Desktop Book Position adjustment when closed on Cover or Back Cover */
 .flipbook-container.is-cover-closed {
-  transform: translateX(-25%);
+  transform: translate3d(-25%, 0, 0);
   box-shadow: none !important;
 }
 
 .flipbook-container.is-back-closed {
-  transform: translateX(25%);
+  transform: translate3d(25%, 0, 0);
   box-shadow: none !important;
 }
 
@@ -354,14 +390,10 @@ body.flipbook-fullscreen-active footer {
 .is-mobile .flipbook-container,
 .flipbook-container.is-mobile {
   width: var(--page-w) !important;
-  border-radius: 8px;
+  border-radius: 2px;
   overflow: hidden !important;
-  transform: translateX(0);
-  transition:
-    transform var(--anim-speed) cubic-bezier(0.2, 0.8, 0.25, 1),
-    width 0.3s ease,
-    height 0.3s ease,
-    box-shadow 0.2s ease;
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
   box-shadow:
     0 14px 34px -8px rgba(0, 0, 0, 0.16),
     0 4px 12px -3px rgba(0, 0, 0, 0.08);
@@ -370,38 +402,51 @@ body.flipbook-fullscreen-active footer {
 .is-mobile .stf__block,
 .flipbook-container.is-mobile .stf__block {
   overflow: hidden !important;
-  border-radius: 8px;
+  border-radius: 2px;
 }
 
 .is-mobile .flipbook-container.is-cover-closed,
 .flipbook-container.is-mobile.is-cover-closed {
-  transform: translateX(0) !important;
+  transform: translate3d(0, 0, 0) !important;
 }
 
 .is-mobile .flipbook-container.is-back-closed,
 .flipbook-container.is-mobile.is-back-closed {
-  transform: translateX(0) !important;
+  transform: translate3d(0, 0, 0) !important;
 }
 
-/* Center Spine Shadow */
+/* Center Spine Curved Gutter Fold (S-Curve Shoulder Highlight + Deep Valley Crease) */
 .book-spine-shadow {
   position: absolute;
   top: 0;
   bottom: 0;
   left: 50%;
-  width: 32px;
+  width: 96px;
   transform: translateX(-50%);
   background: linear-gradient(
     to right,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.04) 35%,
-    rgba(0, 0, 0, 0.09) 50%,
-    rgba(0, 0, 0, 0.04) 65%,
-    rgba(0, 0, 0, 0) 100%
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.08) 14%,
+    rgba(255, 255, 255, 0.14) 21%,
+    rgba(18, 22, 26, 0.025) 31%,
+    rgba(14, 18, 22, 0.08) 41%,
+    rgba(10, 12, 16, 0.17) 47.5%,
+    rgba(0, 0, 0, 0.28) 50%,
+    rgba(10, 12, 16, 0.17) 52.5%,
+    rgba(14, 18, 22, 0.08) 59%,
+    rgba(18, 22, 26, 0.025) 69%,
+    rgba(255, 255, 255, 0.14) 79%,
+    rgba(255, 255, 255, 0.08) 86%,
+    rgba(255, 255, 255, 0) 100%
   );
-  z-index: 2;
+  z-index: 4;
   pointer-events: none;
   transition: opacity 0.18s ease;
+}
+
+.flipbook-container.is-desktop-cover3d .book-spine-shadow {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .is-mobile .book-spine-shadow {
@@ -492,14 +537,14 @@ body.flipbook-fullscreen-active footer {
 /* Mobile Face Overrides */
 .is-mobile .leaf-face,
 .flipbook-container.is-mobile .leaf-face {
-  border-radius: 8px !important;
+  border-radius: 2px !important;
   box-sizing: border-box !important;
 }
 
 .is-mobile .leaf-face:not(.is-cover),
 .flipbook-container.is-mobile .leaf-face:not(.is-cover) {
   padding: 0 !important;
-  border-radius: 8px !important;
+  border-radius: 2px !important;
   box-shadow: none !important;
   background-image: linear-gradient(
     135deg,
@@ -530,7 +575,7 @@ body.flipbook-fullscreen-active footer {
 .is-mobile .leaf-face.cover-back-outer,
 .flipbook-container.is-mobile .leaf-face.cover-front,
 .flipbook-container.is-mobile .leaf-face.cover-back-outer {
-  border-radius: 8px !important;
+  border-radius: 2px !important;
   box-shadow: inset 0 0 35px rgba(0, 0, 0, 0.45) !important;
 }
 
@@ -728,6 +773,10 @@ body.flipbook-fullscreen-active footer {
   transform-style: preserve-3d;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  contain: layout style;
+}
+
+.is-flipping-active .stf__item {
   will-change: transform, clip-path;
 }
 
@@ -739,7 +788,7 @@ body.flipbook-fullscreen-active footer {
   left: 0 !important;
   top: 0 !important;
   pointer-events: none !important;
-  will-change: transform, opacity, clip-path;
+  will-change: transform, opacity;
 }
 
 /* Mobile Portrait Clean Paper-Back Curl Surface (prevents duplicate page content folding over itself) */
@@ -786,56 +835,379 @@ body.flipbook-fullscreen-active footer {
   border: 1px solid rgba(15, 23, 42, 0.1) !important;
 }
 
-/* Mobile Portrait Last-Page Whole-Book 3D Turn-Over (Blank Inside-Back <-> Outer Back Cover) */
-.is-mobile .flipbook-container.is-book-rotating,
-.flipbook-container.is-mobile.is-book-rotating {
+/* Mobile Portrait Last-Page Exit Curl & Slide-In from Left to Center */
+.is-mobile .flipbook-container.is-last-closing,
+.flipbook-container.is-mobile.is-last-closing {
   overflow: visible !important;
   box-shadow: none !important;
   background: transparent !important;
 }
 
-.mobile-book-flip-stage {
+.is-mobile .flipbook-container.is-last-closing .stf__block {
+  overflow: visible !important;
+}
+
+.is-mobile .flipbook-container.is-last-closing .mobile-spine-overlay {
+  opacity: 0 !important;
+  transition: opacity 0.18s ease;
+}
+
+.mobile-last-close-stage {
   position: absolute;
   inset: 0;
   z-index: 60;
-  perspective: 2200px;
   pointer-events: none;
+  overflow: visible;
 }
 
-.mobile-book-flip-card {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  transform-style: preserve-3d;
-  will-change: transform, filter;
-  border-radius: 8px;
-}
-
-.mobile-book-flip-face {
+.mobile-last-close-card {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  border-radius: 8px;
+  border-radius: 2px;
+  overflow: hidden;
+  will-change: transform, opacity;
+  box-shadow:
+    0 18px 42px -10px rgba(15, 23, 42, 0.24),
+    0 6px 16px -4px rgba(15, 23, 42, 0.12);
+}
+
+/* Mobile Portrait 3D Perspective Back Cover Flip (true double-sided sheet) */
+.mobile-back3d-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  overflow: visible;
+  perspective-origin: 50% 50%;
+  transform-style: preserve-3d;
+}
+
+.mobile-back3d-leaf {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.mobile-back3d-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
   overflow: hidden;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  transform-style: preserve-3d;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    0 22px 48px -14px rgba(15, 23, 42, 0.28),
+    0 8px 20px -6px rgba(15, 23, 42, 0.14);
 }
 
-.mobile-book-flip-face--front {
-  transform: rotateY(0deg);
+.mobile-back3d-face.is-cover-face {
+  background: transparent;
+  border: none;
 }
 
-.mobile-book-flip-face--back {
-  transform: rotateY(180deg);
+.mobile-back3d-face-front {
+  transform: translateZ(1px);
 }
 
-.mobile-book-flip-shade {
+.mobile-back3d-face-back {
+  transform: rotateY(180deg) translateZ(1px);
+}
+
+.mobile-back3d-peek {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  will-change: transform, opacity;
+  box-shadow:
+    0 18px 40px -12px rgba(15, 23, 42, 0.22),
+    0 4px 12px -4px rgba(15, 23, 42, 0.1);
+}
+
+.mobile-back3d-spine-left {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 18px;
+  pointer-events: none;
+  z-index: 20;
+  background: linear-gradient(
+    to right,
+    rgba(15, 23, 42, 0.18) 0%,
+    rgba(255, 255, 255, 0.2) 34%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.mobile-back3d-spine-right {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 18px;
+  pointer-events: none;
+  z-index: 20;
+  background: linear-gradient(
+    to left,
+    rgba(15, 23, 42, 0.2) 0%,
+    rgba(255, 255, 255, 0.16) 34%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.mobile-back3d-shade {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 30;
-  border-radius: 8px;
+  z-index: 22;
+  opacity: 0;
+  background: linear-gradient(
+    to right,
+    rgba(15, 23, 42, 0.16) 0%,
+    rgba(15, 23, 42, 0.08) 50%,
+    rgba(15, 23, 42, 0.28) 100%
+  );
 }
+
+.mobile-back3d-face-back .mobile-back3d-shade {
+  background: linear-gradient(
+    to left,
+    rgba(15, 23, 42, 0.16) 0%,
+    rgba(15, 23, 42, 0.08) 50%,
+    rgba(15, 23, 42, 0.28) 100%
+  );
+}
+
+.mobile-back3d-peek-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 22;
+  background: linear-gradient(
+    to left,
+    rgba(15, 23, 42, 0.22) 0%,
+    rgba(15, 23, 42, 0.06) 22%,
+    rgba(15, 23, 42, 0.01) 100%
+  );
+}
+
+/* Mobile Portrait 3D Perspective Front Cover Flip (shares stage/leaf with Back Cover) */
+.mobile-front3d-under {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  will-change: transform;
+  box-shadow:
+    0 20px 44px -14px rgba(15, 23, 42, 0.24),
+    0 6px 18px -6px rgba(15, 23, 42, 0.12);
+}
+
+.mobile-front3d-under-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 22;
+  opacity: 0;
+  background: linear-gradient(
+    to right,
+    rgba(15, 23, 42, 0.28) 0%,
+    rgba(15, 23, 42, 0.1) 28%,
+    rgba(15, 23, 42, 0) 68%
+  );
+}
+
+.mobile-front3d-inside {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #f5f2eb;
+}
+
+.mobile-front3d-inside::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to left,
+    rgba(0, 0, 0, 0.2) 0%,
+    rgba(255, 255, 255, 0.06) 24%,
+    rgba(0, 0, 0, 0.08) 100%
+  );
+}
+
+/* Desktop Spread 3D Rigid Hardcover Flip (matches Mobile 3D cover physics) */
+.flipbook-container.is-desktop-cover3d {
+  overflow: visible !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  transition: none !important;
+}
+
+.flipbook-container.is-desktop-cover3d .book-spine-shadow {
+  opacity: 0 !important;
+}
+
+.desktop-cover3d-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  overflow: visible;
+  perspective-origin: 50% 50%;
+  transform-style: preserve-3d;
+}
+
+.desktop-cover3d-under-left,
+.desktop-cover3d-under-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: calc(50% + 1px);
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow:
+    0 20px 44px -14px rgba(15, 23, 42, 0.22),
+    0 6px 18px -6px rgba(15, 23, 42, 0.1);
+}
+
+.desktop-cover3d-under-left {
+  left: 0;
+  border-right: none;
+  border-radius: 2px 0 0 2px;
+}
+
+.desktop-cover3d-under-right {
+  left: calc(50% - 1px);
+  border-left: none;
+  border-radius: 0 2px 2px 0;
+}
+
+.desktop-cover3d-under-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 22;
+  opacity: 0;
+}
+
+.desktop-cover3d-under-right .desktop-cover3d-under-shade {
+  background: linear-gradient(
+    to right,
+    rgba(15, 23, 42, 0.34) 0%,
+    rgba(15, 23, 42, 0.12) 28%,
+    rgba(15, 23, 42, 0) 70%
+  );
+}
+
+.desktop-cover3d-under-left .desktop-cover3d-under-shade {
+  background: linear-gradient(
+    to left,
+    rgba(15, 23, 42, 0.34) 0%,
+    rgba(15, 23, 42, 0.12) 28%,
+    rgba(15, 23, 42, 0) 70%
+  );
+}
+
+.desktop-cover3d-leaf {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: calc(50% + 1px);
+  margin-left: -0.5px;
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.desktop-cover3d-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    0 24px 52px -14px rgba(15, 23, 42, 0.3),
+    0 8px 22px -6px rgba(15, 23, 42, 0.16);
+}
+
+.desktop-cover3d-face.is-cover-face {
+  background: transparent;
+  border: none;
+}
+
+.desktop-cover3d-face-front {
+  border-left: none;
+  border-radius: 0 3px 3px 0;
+  transform: translateZ(0.5px);
+}
+
+.desktop-cover3d-face-back {
+  border-right: none;
+  border-radius: 3px 0 0 3px;
+  transform: rotateY(180deg) translateZ(0.5px);
+}
+
+/* Subtle rigid hardcover board edge strip visible mid-swing */
+.desktop-cover3d-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -3px;
+  width: 3px;
+  transform-origin: left center;
+  transform: rotateY(90deg);
+  background: linear-gradient(to bottom, #e2e8f0 0%, #cbd5e1 50%, #94a3b8 100%);
+  pointer-events: none;
+}
+
+.desktop-cover3d-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 22;
+  opacity: 0;
+  background: linear-gradient(
+    to right,
+    rgba(15, 23, 42, 0.14) 0%,
+    rgba(15, 23, 42, 0.06) 46%,
+    rgba(15, 23, 42, 0.28) 100%
+  );
+}
+
+.desktop-cover3d-face-back .desktop-cover3d-shade {
+  background: linear-gradient(
+    to left,
+    rgba(15, 23, 42, 0.14) 0%,
+    rgba(15, 23, 42, 0.06) 46%,
+    rgba(15, 23, 42, 0.28) 100%
+  );
+}
+
 

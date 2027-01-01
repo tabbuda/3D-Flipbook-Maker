@@ -278,63 +278,72 @@ export const HomePage: React.FC<HomePageProps> = ({
       </section>
 
       {/* 3. CURATED TEMPLATES SHOWCASE */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-14 sm:pb-18 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight">
-              Curated 3D Templates
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-600">
-              Every template features unique cover art and custom domain layouts inside.
-            </p>
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-14 sm:pb-18">
+        <div
+          className="rounded-3xl px-6 py-10 sm:px-10 sm:py-14 space-y-10"
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 0%, #3a5d69 0%, #2a4752 58%, #1f353d 100%)',
+          }}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/10 pb-6">
+            <div className="space-y-1">
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                Curated 3D Templates
+              </h2>
+              <p className="text-xs sm:text-sm text-[#c4d8de]">
+                Click any book to preview in 3D or start editing right away.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-black/15 backdrop-blur-sm overflow-x-auto no-scrollbar">
+              {categoryFilters.map((cat) => (
+                <button
+                  key={cat.id}
+                  onClick={() => setActiveCategoryFilter(cat.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    activeCategoryFilter === cat.id
+                      ? 'bg-white text-[#1a3038]'
+                      : 'text-[#cde0e5] hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-white shadow-2xs overflow-x-auto no-scrollbar">
-            {categoryFilters.map((cat) => (
-              <button
-                key={cat.id}
-                onClick={() => setActiveCategoryFilter(cat.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                  activeCategoryFilter === cat.id
-                    ? 'bg-slate-950 text-white'
-                    : 'text-slate-600 hover:text-slate-950'
-                }`}
-              >
-                {cat.label}
-              </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-10 gap-y-14 place-items-center py-2">
+            {filteredTemplates.map((tpl) => (
+              <TemplateCardVisual
+                key={tpl.id}
+                template={tpl}
+                surface="dark"
+                onPreview={onPreviewTemplate}
+                onSelect={(t) => onSelectTemplate(t.project)}
+              />
             ))}
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredTemplates.map((tpl) => (
-            <TemplateCardVisual
-              key={tpl.id}
-              template={tpl}
-              onPreview={onPreviewTemplate}
-              onSelect={(t) => onSelectTemplate(t.project)}
-            />
-          ))}
-        </div>
-
-        <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-          <button
-            onClick={onOpenTemplates}
-            className="px-6 py-3 rounded-2xl bg-white hover:bg-slate-100 text-slate-900 text-xs sm:text-sm font-bold shadow-xs transition-colors cursor-pointer inline-flex items-center gap-2"
-          >
-            <span>Explore All 19 Templates</span>
-            <ArrowRight className="w-4 h-4 text-emerald-700" />
-          </button>
-
-          {onOpenUploadModal && (
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
             <button
-              onClick={onOpenUploadModal}
-              className="px-5 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold transition-colors cursor-pointer inline-flex items-center gap-2"
+              onClick={onOpenTemplates}
+              className="px-6 py-3 rounded-xl bg-white hover:bg-[#d9eef2] text-[#1a3038] text-xs sm:text-sm font-bold transition-colors cursor-pointer inline-flex items-center gap-2"
             >
-              <UploadCloud className="w-4 h-4 text-emerald-700" />
-              <span>Batch Upload Images</span>
+              <span>Explore All Templates</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
-          )}
+
+            {onOpenUploadModal && (
+              <button
+                onClick={onOpenUploadModal}
+                className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer inline-flex items-center gap-2"
+              >
+                <UploadCloud className="w-4 h-4 text-[#98d4dd]" />
+                <span>Batch Upload Images</span>
+              </button>
+            )}
+          </div>
         </div>
       </section>
 

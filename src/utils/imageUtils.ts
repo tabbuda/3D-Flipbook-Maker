@@ -46,8 +46,8 @@ export function fileToBase64(file: File, maxDim = 1920): Promise<string> {
         }
 
         ctx.drawImage(img, 0, 0, width, height);
-        const outputMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        const dataUrl = canvas.toDataURL(outputMime, 0.88);
+        const outputMime = 'image/webp';
+        const dataUrl = canvas.toDataURL(outputMime, 0.84);
         resolve(dataUrl);
       };
       img.onerror = () => resolve(e.target?.result as string);
@@ -100,7 +100,7 @@ export async function urlToBase64(url: string): Promise<string> {
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(img, 0, 0);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+            const dataUrl = canvas.toDataURL('image/webp', 0.84);
             if (dataUrl && dataUrl.startsWith('data:')) {
               resolve(dataUrl);
               return;
@@ -179,7 +179,44 @@ export async function convertBookImagesToBase64(book: BookProject): Promise<Book
       });
       await Promise.all(blockPromises);
     }
+    // TheUltra custom magazine images
+    if (page.ultra) {
+      if (page.ultra.imageUrl && !page.ultra.imageUrl.startsWith('data:')) {
+        page.ultra.imageUrl = await urlToBase64(page.ultra.imageUrl);
+      }
+      if (page.ultra.imageUrl2 && !page.ultra.imageUrl2.startsWith('data:')) {
+        page.ultra.imageUrl2 = await urlToBase64(page.ultra.imageUrl2);
+      }
+      if (page.ultra.cards && Array.isArray(page.ultra.cards)) {
+        await Promise.all(
+          page.ultra.cards.map(async (c) => {
+            if (c.imageUrl && !c.imageUrl.startsWith('data:')) {
+              c.imageUrl = await urlToBase64(c.imageUrl);
+            }
+          })
+        );
+      }
+      if (page.ultra.mosaicImages && Array.isArray(page.ultra.mosaicImages)) {
+        page.ultra.mosaicImages = await Promise.all(
+          page.ultra.mosaicImages.map((m) => (m && !m.startsWith('data:') ? urlToBase64(m) : Promise.resolve(m)))
+        );
+      }
+      const ultraAny = page.ultra as any;
+      if (ultraAny.products && Array.isArray(ultraAny.products)) {
+        await Promise.all(
+          ultraAny.products.map(async (pr: any) => {
+            if (pr && pr.imageUrl && typeof pr.imageUrl === 'string' && !pr.imageUrl.startsWith('data:')) {
+              pr.imageUrl = await urlToBase64(pr.imageUrl);
+            }
+          })
+        );
+      }
+    }
   });
+
+  if (cloned.customBrandLogo && !cloned.customBrandLogo.startsWith('data:')) {
+    cloned.customBrandLogo = await urlToBase64(cloned.customBrandLogo);
+  }
 
   await Promise.all(pagePromises);
   return cloned;

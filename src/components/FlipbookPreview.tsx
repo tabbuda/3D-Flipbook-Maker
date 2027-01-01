@@ -3,7 +3,16 @@ import { PageFlip } from 'page-flip';
 import { BookProject, StageBackdrop } from '../types/flipbook';
 import { COVER_THEMES } from '../constants/templates';
 import { PageRenderer } from './PageRenderer';
-import { playPageTurnSound, warmUpAudio } from '../utils/audio';
+import {
+  playPageTurnSound,
+  playCoverFlipSound,
+  startCurlSound,
+  updateCurlSound,
+  stopCurlSound,
+  isCurlSoundActive,
+  warmUpAudio,
+  FlipDirection,
+} from '../utils/audio';
 import {
   Volume2,
   VolumeX,
@@ -16,6 +25,8 @@ import {
   Monitor,
   Smartphone,
   Eye,
+  List,
+  X,
 } from 'lucide-react';
 
 interface FlipbookPreviewProps {
@@ -54,6 +65,18 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
   const [isAutoPlaying, setIsAutoPlaying] = useState<boolean>(false);
   const [autoPlayInterval] = useState<number>(5); // in seconds
   const [stageBackdrop] = useState<StageBackdrop>('studio');
+  const [actionToast, setActionToast] = useState<string | null>(null);
+  const [isIndexOpen, setIsIndexOpen] = useState<boolean>(false);
+  const actionToastTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const cartCountRef = useRef<number>(0);
+
+  const showActionToast = useCallback((msg: string) => {
+    setActionToast(msg);
+    if (actionToastTimerRef.current) clearTimeout(actionToastTimerRef.current);
+    actionToastTimerRef.current = setTimeout(() => {
+      setActionToast(null);
+    }, 2600);
+  }, []);
 
   useEffect(() => {
     setPageJumpInput(String(currentPageIndex + 1));
@@ -87,57 +110,47 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
   const autoPlayTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastFlipTimeRef = useRef<number>(0);
 
-  // Mobile Portrait Native Corner-Curl Turn-Back Controller (Reverse-Next StPageFlip geometry)
+  // Mobile Portrait Native Corner-Curl Turn-Back & 3D Back Cover Flip Controller
   const backCurlCtrlRef = useRef<{
     triggerFlipPrev: (corner?: 'top' | 'bottom') => void;
+    triggerLastClose: (corner?: 'top' | 'bottom') => boolean;
+    triggerBack3DFlip: (fromIdx: number, toIdx: number, direction: 'forward' | 'backward') => boolean;
     cancel: () => void;
     finishIfActive: () => void;
+  } | null>(null);
+  // Desktop 3D Rigid Hardcover Flip Controller (Front & Back Covers)
+  const desktopCoverCtrlRef = useRef<{
+    triggerFront: (direction: 'forward' | 'backward') => boolean;
+    triggerBack: (direction: 'forward' | 'backward') => boolean;
+    cancel: () => void;
   } | null>(null);
   const isMobileLayoutRef = useRef<boolean>(dims.isMobileLayout);
   isMobileLayoutRef.current = dims.isMobileLayout;
 
   // Dynamic page list:
   // On desktop: ensures Back Cover is always on the last even spread index (solo left page when closed)
-  // On mobile: ensures a clean blank inside-back flyleaf sits right before the Back Cover so turning
-  //            past the blank page rotates the entire 3D book over onto the Back Cover
+  // On mobile: keeps the full page list including the Back Cover (no auto blank flyleaf)
   const pages = useMemo(() => {
     const list = [...(book.pages || [])];
-    if (list.length > 1) {
-      if (!dims.isMobileLayout) {
-        if (list.length % 2 !== 0) {
-          list.splice(list.length - 1, 0, {
-            id: 'p-inside-back-blank',
-            template: 'blank' as any,
-            title: '',
-            subtitle: '',
-            headerTag: '',
-            footerNote: '',
-          });
-        }
-      } else {
-        const lastP = list[list.length - 1];
-        const prevP = list[list.length - 2];
-        if (lastP?.template === 'cover-back' && (prevP?.template as string) !== 'blank') {
-          list.splice(list.length - 1, 0, {
-            id: 'p-inside-back-blank',
-            template: 'blank' as any,
-            title: '',
-            subtitle: '',
-            headerTag: '',
-            footerNote: '',
-          });
-        }
-      }
+    if (list.length > 1 && !dims.isMobileLayout && list.length % 2 !== 0) {
+      list.splice(list.length - 1, 0, {
+        id: 'p-inside-back-blank',
+        template: 'blank' as any,
+        title: '',
+        subtitle: '',
+        headerTag: '',
+        footerNote: '',
+      });
     }
     return list;
   }, [book.pages, dims.isMobileLayout]);
 
   const totalPages = pages.length;
 
-  // Sound handler (links directly to page flip velocity)
-  const triggerAudio = useCallback((rapidSpeed?: number) => {
+  // Sound handler (links directly to page flip velocity & direction)
+  const triggerAudio = useCallback((rapidSpeed?: number, direction: FlipDirection = 'neutral') => {
     if (soundEnabledRef.current) {
-      playPageTurnSound(rapidSpeed);
+      playPageTurnSound(rapidSpeed, direction);
     }
   }, []);
 
@@ -154,17 +167,62 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     if (currentPageIndexRef.current >= totalPages - 1) {
       if (isAutoPlaying) {
         lastFlipTimeRef.current = now;
-        triggerAudio(dt < 220 ? 1.25 : 1);
+        triggerAudio(dt < 220 ? 1.25 : 1, 'forward');
         pf.turnToPage(0);
         currentPageIndexRef.current = 0;
         setCurrentPageIndex(0);
         onPageSelectRef.current?.(0);
+        return;
+      }
+      if (isMobileLayoutRef.current && backCurlCtrlRef.current) {
+        backCurlCtrlRef.current.triggerLastClose('bottom');
       }
       return;
     }
 
+    if (
+      isMobileLayoutRef.current &&
+      backCurlCtrlRef.current &&
+      totalPages >= 3 &&
+      currentPageIndexRef.current === 0
+    ) {
+      if (backCurlCtrlRef.current.triggerBack3DFlip(0, 1, 'forward')) {
+        return;
+      }
+    }
+
+    if (
+      isMobileLayoutRef.current &&
+      backCurlCtrlRef.current &&
+      totalPages >= 2 &&
+      currentPageIndexRef.current === totalPages - 2
+    ) {
+      if (backCurlCtrlRef.current.triggerBack3DFlip(totalPages - 2, totalPages - 1, 'forward')) {
+        return;
+      }
+    }
+
+    if (
+      !isMobileLayoutRef.current &&
+      desktopCoverCtrlRef.current &&
+      totalPages >= 3 &&
+      currentPageIndexRef.current === 0
+    ) {
+      if (desktopCoverCtrlRef.current.triggerFront('forward')) return;
+    }
+
+    if (
+      !isMobileLayoutRef.current &&
+      desktopCoverCtrlRef.current &&
+      totalPages >= 4 &&
+      currentPageIndexRef.current >= totalPages - 3 &&
+      currentPageIndexRef.current < totalPages - 1
+    ) {
+      if (desktopCoverCtrlRef.current.triggerBack('forward')) return;
+    }
+
     lastFlipTimeRef.current = now;
-    triggerAudio(dt < 220 ? 1.25 : 1);
+    triggerAudio(dt < 220 ? 1.25 : 1, 'forward');
     pf.flipNext('bottom');
   }, [totalPages, triggerAudio, isAutoPlaying]);
 
@@ -184,10 +242,20 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     if (dt < 75) return;
     if (currentPageIndexRef.current <= 0) return;
 
+    if (!isMobileLayoutRef.current && desktopCoverCtrlRef.current) {
+      const cur = currentPageIndexRef.current;
+      if (totalPages >= 3 && (cur === 1 || cur === 2)) {
+        if (desktopCoverCtrlRef.current.triggerFront('backward')) return;
+      }
+      if (totalPages >= 4 && cur >= totalPages - 1) {
+        if (desktopCoverCtrlRef.current.triggerBack('backward')) return;
+      }
+    }
+
     lastFlipTimeRef.current = now;
-    triggerAudio(dt < 220 ? 1.25 : 1);
+    triggerAudio(dt < 220 ? 1.25 : 1, 'backward');
     pf.flipPrev('bottom');
-  }, [triggerAudio]);
+  }, [triggerAudio, totalPages]);
 
   // Direct jump to a specific page index (0-based)
   const goToPageIndex = useCallback(
@@ -197,8 +265,9 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       const clamped = Math.max(0, Math.min(totalPages - 1, targetPageIdx));
       if (clamped !== currentPageIndexRef.current) {
         backCurlCtrlRef.current?.cancel();
+        desktopCoverCtrlRef.current?.cancel();
         lastFlipTimeRef.current = Date.now();
-        triggerAudio();
+        triggerAudio(1, clamped > currentPageIndexRef.current ? 'forward' : 'backward');
         pf.turnToPage(clamped);
         currentPageIndexRef.current = clamped;
         setCurrentPageIndex(clamped);
@@ -208,6 +277,43 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     },
     [totalPages, book.pages?.length, triggerAudio]
   );
+
+  const goToPageIndexRef = useRef(goToPageIndex);
+  goToPageIndexRef.current = goToPageIndex;
+
+  const handleStableNavigateToPage = useCallback((num: number) => {
+    goToPageIndexRef.current(Math.max(0, num - 1));
+  }, []);
+
+  // Pre-decode visible + adjacent page images (plus covers) so compressed WebP/JPEG PDF pages never decode mid-flip
+  const decodedImgCacheRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (typeof window === 'undefined' || !pages.length) return;
+    const indicesToWarm = new Set<number>([0, pages.length - 1]);
+    for (let offset = -2; offset <= 5; offset++) {
+      const idx = currentPageIndex + offset;
+      if (idx >= 0 && idx < pages.length) indicesToWarm.add(idx);
+    }
+
+    const decodeQueue: string[] = [];
+    indicesToWarm.forEach((idx) => {
+      const src = pages[idx]?.imageUrl;
+      if (src && !decodedImgCacheRef.current.has(src)) {
+        decodedImgCacheRef.current.add(src);
+        decodeQueue.push(src);
+      }
+    });
+
+    if (decodeQueue.length === 0) return;
+    decodeQueue.forEach((src) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = src;
+      if (typeof img.decode === 'function') {
+        img.decode().catch(() => {});
+      }
+    });
+  }, [pages, currentPageIndex]);
 
   // Auto-play slideshow effect
   useEffect(() => {
@@ -455,7 +561,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       usePortrait: dims.isMobileLayout,
       startPage: safeStartPage,
       drawShadow: true,
-      flippingTime: 780,
+      flippingTime: 680,
       swipeDistance: 20,
       clickEventForward: true,
       useMouseEvents: true,
@@ -464,6 +570,16 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     });
 
     pf.loadFromHTML(pageElements);
+
+    // Mount center spine shadow inside .stf__block at z-index 4 (above resting pages 0-3, below turning leaf 5+)
+    if (!dims.isMobileLayout && mountRef.current) {
+      const stfBlock = mountRef.current.querySelector('.stf__block');
+      if (stfBlock && !stfBlock.querySelector('.book-spine-shadow')) {
+        const spineEl = document.createElement('div');
+        spineEl.className = 'book-spine-shadow';
+        stfBlock.appendChild(spineEl);
+      }
+    }
 
     // =========================================================================
     // BILATERAL MOBILE PORTRAIT CORNER-CURL PATCH & SOFT CLIP-PATH FIX
@@ -656,17 +772,27 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       const startIdx = currentPageIndexRef.current;
       const duration = Math.max(200, Math.round(640 * Math.abs(toProg - fromProg)));
       const startTime = performance.now();
+      let prevProg = fromProg;
+      let prevFrameMs = startTime;
 
       const step = (now: number) => {
         const t = Math.min(1, (now - startTime) / duration);
         const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2.2) / 2;
         const prog = fromProg + (toProg - fromProg) * eased;
+        const dtSec = Math.max(0.008, (now - prevFrameMs) / 1000);
+        const vel = Math.abs(prog - prevProg) / dtSec;
+        prevProg = prog;
+        prevFrameMs = now;
+        if (isCurlSoundActive() && soundEnabledRef.current) {
+          updateCurlSound(prog, vel, 'backward');
+        }
         applyBackCurlFrame(prog);
 
         if (t < 1) {
           backCurl.rafId = requestAnimationFrame(step);
         } else {
           backCurl.rafId = null;
+          stopCurlSound(commitOnEnd);
           const finalIdx = commitOnEnd ? targetIdx : startIdx;
           stopBackCurlCleanup(finalIdx);
           if (commitOnEnd) {
@@ -683,232 +809,444 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     };
 
     // =========================================================================
-    // MOBILE PORTRAIT WHOLE-BOOK 3D ROTATION (Blank Inside-Back <-> Back Cover)
+    // MOBILE PORTRAIT 3D PERSPECTIVE BACK COVER FLIP
+    // Single physical double-sided preserve-3d leaf:
+    //   front face = inside page (31), back face = Back Cover (32)
+    //   t: 0 -> 1 rotates leaf 0deg -> -180deg around left spine while
+    //   translating spine 0% -> +100% so both pages land dead-center.
+    //   Previous spread page (30) sits flat right behind left of the spine.
     // =========================================================================
-    const isLastBackRotateEnabled =
-      dims.isMobileLayout &&
-      pageElements.length >= 2 &&
-      pages[pageElements.length - 1]?.template === 'cover-back';
-    const preLastIdx = pageElements.length - 2;
-    const lastIdx = pageElements.length - 1;
-
-    const bookRotate = {
+    const lastClose = {
       rafId: null as number | null,
       active: false,
+      isDragging: false,
       commitOnEnd: false,
-      targetIdx: 0,
-      prog: 0, // 0 = Blank Inside-Back (0deg), 1 = Back Cover (-180deg)
+      variant: 'back' as 'back' | 'front',
+      direction: 'forward' as 'forward' | 'backward',
+      fromIdx: 0,
+      toIdx: 0,
+      t: 0,
+      pw: 320,
       stageEl: null as HTMLDivElement | null,
-      cardEl: null as HTMLDivElement | null,
+      leafEl: null as HTMLDivElement | null,
       frontShadeEl: null as HTMLDivElement | null,
       backShadeEl: null as HTMLDivElement | null,
+      peekCardEl: null as HTMLDivElement | null,
+      underCardEl: null as HTMLDivElement | null,
+      underShadeEl: null as HTMLDivElement | null,
     };
 
-    const cleanupBookRotate = (restoreIdx?: number) => {
-      if (bookRotate.rafId !== null) {
-        cancelAnimationFrame(bookRotate.rafId);
-        bookRotate.rafId = null;
+    const cleanupLastClose = (restorePageIdx?: number, notifySelect = false) => {
+      if (lastClose.rafId !== null) {
+        cancelAnimationFrame(lastClose.rafId);
+        lastClose.rafId = null;
       }
-      if (bookRotate.stageEl && bookRotate.stageEl.parentElement) {
-        bookRotate.stageEl.parentElement.removeChild(bookRotate.stageEl);
+      if (lastClose.stageEl && lastClose.stageEl.parentElement) {
+        lastClose.stageEl.parentElement.removeChild(lastClose.stageEl);
       }
       const containerEl = hostEl.parentElement;
       if (containerEl) {
-        containerEl.classList.remove('is-book-rotating');
+        containerEl.classList.remove('is-last-closing');
       }
       hostEl.style.visibility = '';
 
-      if (bookRotate.active && typeof restoreIdx === 'number') {
+      if (lastClose.active) {
+        const idx = typeof restorePageIdx === 'number' ? restorePageIdx : currentPageIndexRef.current;
+        if (render && fc) {
+          render.setRightPage(null);
+          render.setBottomPage(null);
+          render.setFlippingPage(null);
+          render.clearShadow();
+          fc.reset();
+          fc.setState('read');
+        }
         try {
-          pf.turnToPage(restoreIdx);
+          pf.turnToPage(idx);
         } catch {
           // ignore
         }
+        const restoredEl = pageElements[idx];
+        if (restoredEl) {
+          restoredEl.classList.remove('portrait-curl-back', 'curl-dir-next', 'curl-dir-prev');
+          restoredEl.style.clipPath = '';
+          (restoredEl.style as any).webkitClipPath = '';
+          restoredEl.style.opacity = '';
+        }
         render?.drawFrame?.();
+        if (notifySelect && idx !== currentPageIndexRef.current) {
+          currentPageIndexRef.current = idx;
+          setCurrentPageIndex(idx);
+          const actualMaxIdx = Math.max(0, (book.pages?.length || pageElements.length) - 1);
+          onPageSelectRef.current?.(Math.min(actualMaxIdx, idx));
+        }
       }
       setIsFlipping(false);
-      bookRotate.active = false;
-      bookRotate.commitOnEnd = false;
-      bookRotate.stageEl = null;
-      bookRotate.cardEl = null;
-      bookRotate.frontShadeEl = null;
-      bookRotate.backShadeEl = null;
+      lastClose.active = false;
+      lastClose.isDragging = false;
+      lastClose.commitOnEnd = false;
+      lastClose.variant = 'back';
+      lastClose.t = 0;
+      lastClose.stageEl = null;
+      lastClose.leafEl = null;
+      lastClose.frontShadeEl = null;
+      lastClose.backShadeEl = null;
+      lastClose.peekCardEl = null;
+      lastClose.underCardEl = null;
+      lastClose.underShadeEl = null;
     };
 
-    const finishActiveBookRotateIfCommit = () => {
-      if (!bookRotate.active) return;
-      const tIdx = bookRotate.targetIdx;
-      const shouldCommit = bookRotate.commitOnEnd;
-      if (shouldCommit) {
-        cleanupBookRotate(tIdx);
-        currentPageIndexRef.current = tIdx;
-        setCurrentPageIndex(tIdx);
-        const actualMaxIdx = Math.max(0, (book.pages?.length || pages.length) - 1);
-        onPageSelectRef.current?.(Math.min(actualMaxIdx, tIdx));
-      } else {
-        cleanupBookRotate(currentPageIndexRef.current);
+    const buildBack3DFace = (idx: number, className: string, spineClass: string) => {
+      const face = document.createElement('div');
+      face.className = className;
+      const clone = pageElements[idx].cloneNode(true) as HTMLElement;
+      clone.classList.remove('portrait-curl-back', 'curl-dir-next', 'curl-dir-prev');
+      clone.style.cssText =
+        'display:block;position:relative;width:100%;height:100%;left:0;top:0;margin:0;clip-path:none;-webkit-clip-path:none;transform:none;opacity:1;visibility:visible;';
+      clone.querySelectorAll('img').forEach((img) => {
+        img.decoding = 'sync';
+        img.loading = 'eager';
+      });
+      if (clone.querySelector('.is-cover') || clone.classList.contains('is-cover')) {
+        face.classList.add('is-cover-face');
+      }
+      face.appendChild(clone);
+      const spine = document.createElement('div');
+      spine.className = spineClass;
+      face.appendChild(spine);
+      const shade = document.createElement('div');
+      shade.className = spineClass === 'mobile-back3d-peek-shade' ? 'mobile-back3d-peek-shade' : 'mobile-back3d-shade';
+      face.appendChild(shade);
+      return { face, shade };
+    };
+
+    const buildFront3DInsideFace = (coverIdx: number) => {
+      const face = document.createElement('div');
+      face.className = 'mobile-back3d-face mobile-back3d-face-back is-cover-face';
+      const inside = document.createElement('div');
+      inside.className = 'mobile-front3d-inside';
+      const srcEl = pageElements[coverIdx];
+      const coverSurface = srcEl?.querySelector('.is-cover') as HTMLElement | null;
+      if (coverSurface) {
+        const cs = window.getComputedStyle(coverSurface);
+        if (coverSurface.style.background) {
+          inside.style.background = coverSurface.style.background;
+        } else if (cs.backgroundImage && cs.backgroundImage !== 'none') {
+          inside.style.backgroundColor = cs.backgroundColor;
+          inside.style.backgroundImage = cs.backgroundImage;
+        } else if (coverSurface.style.backgroundColor) {
+          inside.style.backgroundColor = coverSurface.style.backgroundColor;
+        } else if (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)') {
+          inside.style.backgroundColor = cs.backgroundColor;
+        }
+        if (coverSurface.style.border) {
+          inside.style.border = coverSurface.style.border;
+        } else if (cs.borderWidth && cs.borderWidth !== '0px') {
+          inside.style.border = `${cs.borderWidth} ${cs.borderStyle} ${cs.borderColor}`;
+        }
+        if (coverSurface.style.borderRadius) {
+          inside.style.borderRadius = coverSurface.style.borderRadius;
+        }
+      }
+      face.appendChild(inside);
+      const spine = document.createElement('div');
+      spine.className = 'mobile-back3d-spine-right';
+      face.appendChild(spine);
+      const shade = document.createElement('div');
+      shade.className = 'mobile-back3d-shade';
+      face.appendChild(shade);
+      return { face, shade };
+    };
+
+    const buildFront3DUnderPage = (pageIdx: number) => {
+      const face = document.createElement('div');
+      face.className = 'mobile-front3d-under';
+      const clone = pageElements[pageIdx].cloneNode(true) as HTMLElement;
+      clone.classList.remove('portrait-curl-back', 'curl-dir-next', 'curl-dir-prev');
+      clone.style.cssText =
+        'display:block;position:relative;width:100%;height:100%;left:0;top:0;margin:0;clip-path:none;-webkit-clip-path:none;transform:none;opacity:1;visibility:visible;';
+      if (clone.querySelector('.is-cover') || clone.classList.contains('is-cover')) {
+        face.classList.add('is-cover-face');
+      }
+      face.appendChild(clone);
+      const spine = document.createElement('div');
+      spine.className = 'mobile-back3d-spine-left';
+      face.appendChild(spine);
+      const shade = document.createElement('div');
+      shade.className = 'mobile-front3d-under-shade';
+      face.appendChild(shade);
+      return { face, shade };
+    };
+
+    const applyBack3DFrame = (rawT: number) => {
+      if (!lastClose.active || !lastClose.leafEl) return;
+      const t = Math.max(0, Math.min(1, rawT));
+      lastClose.t = t;
+
+      const angle = -180 * t; // 0deg -> -180deg (free edge lifts TOWARD camera!)
+      const mid = Math.sin(t * Math.PI);
+      const tz = -mid * lastClose.pw * 0.26;
+
+      if (lastClose.variant === 'front') {
+        const spineTx = 50 * mid; // 0% -> +50% (open spread) -> 0% (Page 1 centered)
+        const leafOp = t <= 0.86 ? 1 : Math.max(0, 1 - (t - 0.86) / 0.14);
+        lastClose.leafEl.style.transform = `translate3d(${spineTx.toFixed(2)}%, 0, ${tz.toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
+        lastClose.leafEl.style.opacity = leafOp.toFixed(3);
+
+        if (lastClose.frontShadeEl) {
+          lastClose.frontShadeEl.style.opacity = (t <= 0.5 ? 0.24 * mid : 0).toFixed(3);
+        }
+        if (lastClose.backShadeEl) {
+          lastClose.backShadeEl.style.opacity = (t >= 0.5 ? 0.2 * mid : 0).toFixed(3);
+        }
+        if (lastClose.underCardEl) {
+          lastClose.underCardEl.style.transform = `translate3d(${spineTx.toFixed(2)}%, 0, ${(tz - 8 * mid).toFixed(1)}px)`;
+        }
+        if (lastClose.underShadeEl) {
+          const underShadow = Math.min(0.45, 0.38 * Math.min(1, t / 0.08) * (1 - t) * 1.4);
+          lastClose.underShadeEl.style.opacity = underShadow.toFixed(3);
+        }
+        return;
+      }
+
+      const tx = 100 * t; // 0% -> +100%
+      lastClose.leafEl.style.transform = `translate3d(${tx.toFixed(2)}%, 0, ${tz.toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
+      lastClose.leafEl.style.opacity = '1';
+
+      if (lastClose.frontShadeEl) {
+        lastClose.frontShadeEl.style.opacity = (t <= 0.5 ? 0.24 * mid : 0).toFixed(3);
+      }
+      if (lastClose.backShadeEl) {
+        lastClose.backShadeEl.style.opacity = (t >= 0.5 ? 0.22 * mid : 0).toFixed(3);
+      }
+
+      if (lastClose.peekCardEl) {
+        const peekTx = tx - 100;
+        const fadeIn = Math.min(1, t / 0.06);
+        const fadeOut = t <= 0.68 ? 1 : Math.max(0, 1 - (t - 0.68) / 0.14);
+        const op = fadeIn * fadeOut;
+        lastClose.peekCardEl.style.transform = `translate3d(${peekTx.toFixed(2)}%, 0, ${(tz - 8).toFixed(1)}px)`;
+        lastClose.peekCardEl.style.opacity = op.toFixed(3);
+        lastClose.peekCardEl.style.visibility = op > 0.01 ? 'visible' : 'hidden';
       }
     };
 
-    const applyBookRotateFrame = (rawProg: number) => {
-      if (!bookRotate.active || !bookRotate.cardEl) return;
-      const p = Math.max(0, Math.min(1, rawProg));
-      bookRotate.prog = p;
-      const angleY = -180 * p;
-      const liftSin = Math.sin(p * Math.PI);
-      const scale = 1 - 0.055 * liftSin;
-      const tz = liftSin * 28;
-      const tiltX = liftSin * 2.5;
-      bookRotate.cardEl.style.transform = `translateZ(${tz.toFixed(1)}px) scale(${scale.toFixed(
-        4
-      )}) rotateX(${tiltX.toFixed(2)}deg) rotateY(${angleY.toFixed(2)}deg)`;
+    const startBack3DStage = (
+      fromIdx: number,
+      toIdx: number,
+      direction: 'forward' | 'backward',
+      isDrag: boolean
+    ): boolean => {
+      if (!dims.isMobileLayout || pageElements.length < 2) return false;
+      if (!pageElements[fromIdx] || !pageElements[toIdx]) return false;
+      const containerEl = hostEl.parentElement;
+      if (!containerEl) return false;
 
-      const shadowY = Math.round(12 + liftSin * 22);
-      const shadowBlur = Math.round(24 + liftSin * 36);
-      const shadowAlpha = (0.16 + liftSin * 0.24).toFixed(3);
-      bookRotate.cardEl.style.boxShadow = `0 ${shadowY}px ${shadowBlur}px rgba(15, 23, 42, ${shadowAlpha})`;
-
-      if (bookRotate.frontShadeEl) {
-        const frontDark = Math.min(0.28, p * 0.56);
-        bookRotate.frontShadeEl.style.background = `rgba(15, 23, 42, ${frontDark.toFixed(3)})`;
+      if (lastClose.active) {
+        cleanupLastClose(currentPageIndexRef.current, false);
       }
-      if (bookRotate.backShadeEl) {
-        const backDark = Math.min(0.28, (1 - p) * 0.56);
-        bookRotate.backShadeEl.style.background = `rgba(15, 23, 42, ${backDark.toFixed(3)})`;
-      }
-    };
-
-    const startBookRotate = (targetIdx: number): boolean => {
-      if (!isLastBackRotateEnabled) return false;
       finishActiveBackCurlIfCommit();
-      finishActiveBookRotateIfCommit();
       if (fc?.getCalculation?.()) {
         render?.finishAnimation?.();
         fc.reset?.();
       }
-      const containerEl = hostEl.parentElement;
-      if (!containerEl || !pageElements[preLastIdx] || !pageElements[lastIdx]) return false;
 
+      const isFrontVariant =
+        pageElements.length >= 3 &&
+        Math.min(fromIdx, toIdx) === 0 &&
+        Math.max(fromIdx, toIdx) === 1;
+
+      const pw = render?.getRect?.()?.pageWidth || dims.pageW;
       const stageEl = document.createElement('div');
-      stageEl.className = 'mobile-book-flip-stage';
-      const cardEl = document.createElement('div');
-      cardEl.className = 'mobile-book-flip-card';
+      stageEl.className = 'mobile-back3d-stage';
+      stageEl.style.perspective = `${Math.round(pw * 3.4)}px`;
 
-      const cloneFaceClean = (src: HTMLElement) => {
-        const c = src.cloneNode(true) as HTMLElement;
-        c.style.cssText =
-          'display: block; position: relative; width: 100%; height: 100%; left: 0; top: 0; margin: 0; clip-path: none; -webkit-clip-path: none; transform: none;';
-        return c;
-      };
+      let peekCardEl: HTMLDivElement | null = null;
+      let underCardEl: HTMLDivElement | null = null;
+      let underShadeEl: HTMLDivElement | null = null;
+      let frontBuilt: { face: HTMLDivElement; shade: HTMLDivElement };
+      let backBuilt: { face: HTMLDivElement; shade: HTMLDivElement };
 
-      const frontFace = document.createElement('div');
-      frontFace.className = 'mobile-book-flip-face mobile-book-flip-face--front';
-      frontFace.appendChild(cloneFaceClean(pageElements[preLastIdx]));
-      const frontSpine = document.createElement('div');
-      frontSpine.style.cssText =
-        'position:absolute;top:0;bottom:0;left:0;width:14px;pointer-events:none;z-index:20;background:linear-gradient(to right, rgba(15,23,42,0.16) 0%, rgba(255,255,255,0.18) 38%, rgba(0,0,0,0) 100%);';
-      frontFace.appendChild(frontSpine);
-      const frontShade = document.createElement('div');
-      frontShade.className = 'mobile-book-flip-shade';
-      frontFace.appendChild(frontShade);
+      const leafEl = document.createElement('div');
+      leafEl.className = 'mobile-back3d-leaf';
 
-      const backFace = document.createElement('div');
-      backFace.className = 'mobile-book-flip-face mobile-book-flip-face--back';
-      backFace.appendChild(cloneFaceClean(pageElements[lastIdx]));
-      const backSpine = document.createElement('div');
-      backSpine.style.cssText =
-        'position:absolute;top:0;bottom:0;right:0;width:16px;pointer-events:none;z-index:20;background:linear-gradient(to left, rgba(15,23,42,0.22) 0%, rgba(255,255,255,0.14) 38%, rgba(0,0,0,0) 100%);';
-      backFace.appendChild(backSpine);
-      const backShade = document.createElement('div');
-      backShade.className = 'mobile-book-flip-shade';
-      backFace.appendChild(backShade);
+      if (isFrontVariant) {
+        const underBuilt = buildFront3DUnderPage(1);
+        underCardEl = underBuilt.face;
+        underShadeEl = underBuilt.shade;
+        stageEl.appendChild(underCardEl);
 
-      cardEl.appendChild(frontFace);
-      cardEl.appendChild(backFace);
-      stageEl.appendChild(cardEl);
-      containerEl.classList.add('is-book-rotating');
-      containerEl.appendChild(stageEl);
+        frontBuilt = buildBack3DFace(
+          0,
+          'mobile-back3d-face mobile-back3d-face-front',
+          'mobile-back3d-spine-left'
+        );
+        backBuilt = buildFront3DInsideFace(0);
+      } else {
+        // Physical double-sided sheet faces:
+        //   Forward (31 -> 32): front=fromIdx (31), back=toIdx (32), starts at t=0
+        //   Backward (32 -> 31): front=toIdx (31), back=fromIdx (32), starts at t=1
+        const frontIdx = direction === 'forward' ? fromIdx : toIdx;
+        const backIdx = direction === 'forward' ? toIdx : fromIdx;
+        const peekIdx = Math.min(fromIdx, toIdx) - 1;
+
+        if (peekIdx >= 0 && pageElements[peekIdx]) {
+          const peekBuilt = buildBack3DFace(peekIdx, 'mobile-back3d-peek', 'mobile-back3d-peek-shade');
+          peekCardEl = peekBuilt.face;
+          peekCardEl.style.visibility = 'hidden';
+          stageEl.appendChild(peekCardEl);
+        }
+
+        frontBuilt = buildBack3DFace(
+          frontIdx,
+          'mobile-back3d-face mobile-back3d-face-front',
+          'mobile-back3d-spine-left'
+        );
+        backBuilt = buildBack3DFace(
+          backIdx,
+          'mobile-back3d-face mobile-back3d-face-back',
+          'mobile-back3d-spine-right'
+        );
+      }
+
+      leafEl.appendChild(frontBuilt.face);
+      leafEl.appendChild(backBuilt.face);
+      stageEl.appendChild(leafEl);
+
+      containerEl.classList.add('is-last-closing');
       hostEl.style.visibility = 'hidden';
+      containerEl.appendChild(stageEl);
       setIsFlipping(true);
 
-      bookRotate.active = true;
-      bookRotate.commitOnEnd = false;
-      bookRotate.targetIdx = targetIdx;
-      bookRotate.prog = targetIdx === lastIdx ? 0 : 1;
-      bookRotate.stageEl = stageEl;
-      bookRotate.cardEl = cardEl;
-      bookRotate.frontShadeEl = frontShade;
-      bookRotate.backShadeEl = backShade;
+      lastClose.active = true;
+      lastClose.isDragging = isDrag;
+      lastClose.commitOnEnd = false;
+      lastClose.variant = isFrontVariant ? 'front' : 'back';
+      lastClose.direction = direction;
+      lastClose.fromIdx = fromIdx;
+      lastClose.toIdx = toIdx;
+      lastClose.pw = pw;
+      lastClose.stageEl = stageEl;
+      lastClose.leafEl = leafEl;
+      lastClose.frontShadeEl = frontBuilt.shade;
+      lastClose.backShadeEl = backBuilt.shade;
+      lastClose.peekCardEl = peekCardEl;
+      lastClose.underCardEl = underCardEl;
+      lastClose.underShadeEl = underShadeEl;
+
+      applyBack3DFrame(direction === 'forward' ? 0 : 1);
       return true;
     };
 
-    const animateBookRotate = (fromProg: number, toProg: number, commitOnEnd: boolean) => {
-      if (bookRotate.rafId !== null) {
-        cancelAnimationFrame(bookRotate.rafId);
-        bookRotate.rafId = null;
+    const animateBack3D = (fromT: number, toT: number, commitOnEnd: boolean) => {
+      if (!lastClose.active) return;
+      if (lastClose.rafId !== null) {
+        cancelAnimationFrame(lastClose.rafId);
+        lastClose.rafId = null;
       }
-      bookRotate.commitOnEnd = !!commitOnEnd;
-      const targetIdx = bookRotate.targetIdx;
-      const startIdx = currentPageIndexRef.current;
-      const duration = Math.max(240, Math.round(640 * Math.abs(toProg - fromProg)));
+      lastClose.isDragging = false;
+      lastClose.commitOnEnd = commitOnEnd;
+      const destIdx = commitOnEnd ? lastClose.toIdx : lastClose.fromIdx;
+      const duration = Math.max(240, Math.round(680 * Math.abs(toT - fromT)));
       const startTime = performance.now();
+      let prevT = fromT;
+      let prevFrameMs = startTime;
 
       const step = (now: number) => {
-        const t = Math.min(1, (now - startTime) / duration);
-        const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2.2) / 2;
-        const prog = fromProg + (toProg - fromProg) * eased;
-        applyBookRotateFrame(prog);
-
-        if (t < 1) {
-          bookRotate.rafId = requestAnimationFrame(step);
+        if (!lastClose.active) return;
+        const u = Math.min(1, (now - startTime) / duration);
+        const eased = u < 0.5 ? 8 * u * u * u * u : 1 - Math.pow(-2 * u + 2, 4) / 2;
+        const t = fromT + (toT - fromT) * eased;
+        const dtSec = Math.max(0.008, (now - prevFrameMs) / 1000);
+        const vel = Math.abs(t - prevT) / dtSec;
+        prevT = t;
+        prevFrameMs = now;
+        if (isCurlSoundActive() && soundEnabledRef.current) {
+          updateCurlSound(
+            lastClose.direction === 'forward' ? t : 1 - t,
+            vel,
+            lastClose.direction
+          );
+        }
+        applyBack3DFrame(t);
+        if (u < 1) {
+          lastClose.rafId = requestAnimationFrame(step);
         } else {
-          bookRotate.rafId = null;
-          const finalIdx = commitOnEnd ? targetIdx : startIdx;
-          cleanupBookRotate(finalIdx);
-          if (commitOnEnd) {
-            currentPageIndexRef.current = targetIdx;
-            setCurrentPageIndex(targetIdx);
-            const actualMaxIdx = Math.max(0, (book.pages?.length || pages.length) - 1);
-            onPageSelectRef.current?.(Math.min(actualMaxIdx, targetIdx));
-          }
+          lastClose.rafId = null;
+          stopCurlSound(commitOnEnd);
+          cleanupLastClose(destIdx, commitOnEnd);
         }
       };
 
-      applyBookRotateFrame(fromProg);
-      bookRotate.rafId = requestAnimationFrame(step);
+      applyBack3DFrame(fromT);
+      lastClose.rafId = requestAnimationFrame(step);
     };
 
-    const triggerBookRotateForward = () => {
-      if (!isLastBackRotateEnabled || currentPageIndexRef.current !== preLastIdx) return false;
-      if (startBookRotate(lastIdx)) {
-        animateBookRotate(0, 1, true);
-        return true;
-      }
-      return false;
+    const finishActiveBack3DIfCommit = () => {
+      if (!lastClose.active) return;
+      const commit = lastClose.commitOnEnd;
+      const destIdx = commit ? lastClose.toIdx : lastClose.fromIdx;
+      cleanupLastClose(destIdx, commit);
     };
 
-    const triggerBookRotateBack = () => {
-      if (!isLastBackRotateEnabled || currentPageIndexRef.current !== lastIdx) return false;
-      if (startBookRotate(preLastIdx)) {
-        animateBookRotate(1, 0, true);
-        return true;
+    const triggerBack3DFlip = (
+      fromIdx: number,
+      toIdx: number,
+      direction: 'forward' | 'backward'
+    ): boolean => {
+      if (!dims.isMobileLayout || pageElements.length < 2) return false;
+      if (lastClose.active) return true;
+      const now = Date.now();
+      const dt = now - lastFlipTimeRef.current;
+      if (dt < 75) return true;
+      if (!startBack3DStage(fromIdx, toIdx, direction, false)) return false;
+      lastFlipTimeRef.current = now;
+      const isCoverTurn =
+        (pageElements.length >= 3 && Math.min(fromIdx, toIdx) === 0) ||
+        (Math.max(fromIdx, toIdx) >= pageElements.length - 1 &&
+          pages[pageElements.length - 1]?.template === 'cover-back');
+      if (isCoverTurn && soundEnabledRef.current) {
+        playCoverFlipSound(direction);
+      } else {
+        triggerAudio(dt < 220 ? 1.25 : 1, direction);
       }
-      return false;
+      animateBack3D(direction === 'forward' ? 0 : 1, direction === 'forward' ? 1 : 0, true);
+      return true;
+    };
+
+    const triggerLastPageClose = (_corner: 'top' | 'bottom' = 'bottom'): boolean => {
+      if (!dims.isMobileLayout || pageElements.length === 0) return false;
+      const lastIdx = pageElements.length - 1;
+      if (currentPageIndexRef.current !== lastIdx) return false;
+      const lastPageData = pages[lastIdx];
+      if (lastPageData?.template === 'cover-back') {
+        return false;
+      }
+      return triggerBack3DFlip(lastIdx, lastIdx, 'forward');
     };
 
     const triggerNativeBackCurl = (corner: 'top' | 'bottom' = 'bottom') => {
       const now = Date.now();
       const dt = now - lastFlipTimeRef.current;
       if (dt < 75) return;
-      finishActiveBackCurlIfCommit();
-      finishActiveBookRotateIfCommit();
-      if (currentPageIndexRef.current <= 0) return;
-      lastFlipTimeRef.current = now;
-      if (isLastBackRotateEnabled && currentPageIndexRef.current === lastIdx) {
-        triggerAudio(dt < 220 ? 1.25 : 1);
-        triggerBookRotateBack();
-        return;
+      if (lastClose.active) {
+        finishActiveBack3DIfCommit();
       }
+      finishActiveBackCurlIfCommit();
+      if (currentPageIndexRef.current <= 0) return;
+
+      const lastIdx = pageElements.length - 1;
+      if (lastIdx >= 1 && currentPageIndexRef.current === lastIdx) {
+        if (triggerBack3DFlip(lastIdx, lastIdx - 1, 'backward')) {
+          return;
+        }
+      }
+      if (pageElements.length >= 3 && currentPageIndexRef.current === 1) {
+        if (triggerBack3DFlip(1, 0, 'backward')) {
+          return;
+        }
+      }
+
+      lastFlipTimeRef.current = now;
       const targetIdx = currentPageIndexRef.current - 1;
       if (startBackCurl(targetIdx, corner, false)) {
         triggerAudio(dt < 220 ? 1.25 : 1);
@@ -921,17 +1259,20 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
 
     backCurlCtrlRef.current = {
       triggerFlipPrev: triggerNativeBackCurl,
+      triggerLastClose: triggerLastPageClose,
+      triggerBack3DFlip,
       cancel: () => {
         stopBackCurlCleanup(currentPageIndexRef.current);
-        cleanupBookRotate(currentPageIndexRef.current);
+        cleanupLastClose(currentPageIndexRef.current, false);
       },
       finishIfActive: () => {
         finishActiveBackCurlIfCommit();
-        finishActiveBookRotateIfCommit();
+        finishActiveBack3DIfCommit();
       },
     };
 
     // Unified Portrait Gesture Router (Left = Locked Spine + Native Reverse-Next Curl, Right = Open/Curl)
+    let detachPageActions: (() => void) | null = null;
     if (
       ui &&
       ui.distElement &&
@@ -959,29 +1300,45 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         startPt: { x: 0, y: 0 },
         startTime: 0,
         forwardShiftX: 0,
-        mode: 'pending' as
-          | 'pending'
-          | 'forward'
-          | 'back-drag'
-          | 'book-rotate-forward'
-          | 'book-rotate-back'
-          | 'boundary',
+        mode: 'pending' as 'pending' | 'forward' | 'back-drag' | 'back3d-drag' | 'boundary',
+        lastProg: 0,
+        lastMoveMs: 0,
       };
 
       const startPortraitPress = (pt: { x: number; y: number }, isTouch: boolean) => {
         warmUpAudio();
-        if (backCurl.rafId !== null || bookRotate.rafId !== null) return;
+        if (backCurl.rafId !== null || lastClose.active) return;
         gesture.active = true;
         gesture.isTouch = isTouch;
         gesture.startPt = pt;
         gesture.startTime = Date.now();
         gesture.forwardShiftX = 0;
         gesture.mode = 'pending';
+        gesture.lastProg = 0;
+        gesture.lastMoveMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      };
+
+      const emitGestureCurlAudio = (prog: number, dir: FlipDirection) => {
+        if (!soundEnabledRef.current) return;
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const dtSec = Math.max(0.008, (nowMs - gesture.lastMoveMs) / 1000);
+        const vel = Math.abs(prog - gesture.lastProg) / dtSec;
+        gesture.lastProg = prog;
+        gesture.lastMoveMs = nowMs;
+        updateCurlSound(prog, vel, dir);
       };
 
       const movePortraitPress = (pt: { x: number; y: number }, isTouch: boolean) => {
         if (!gesture.active) {
-          if (!isTouch && !backCurl.active && !bookRotate.active) {
+          const lastIdxHover = pageCollection.getPageCount() - 1;
+          const suppressFrontHover = lastIdxHover >= 2 && currentPageIndexRef.current === 0;
+          if (
+            !isTouch &&
+            !backCurl.active &&
+            !lastClose.active &&
+            !suppressFrontHover &&
+            currentPageIndexRef.current < lastIdxHover - 1
+          ) {
             ui.app.userMove(pt, false);
           }
           return;
@@ -994,22 +1351,44 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
 
         if (gesture.mode === 'pending') {
           if (Math.hypot(dx, dy) > 6) {
+            if (fc && fc.getState && fc.getState() === 'flipping' && fc.getCalculation?.()) {
+              render?.finishAnimation?.();
+              fc.reset?.();
+            } else if (fc?.getCalculation?.()) {
+              render?.finishAnimation?.();
+              fc.reset?.();
+            }
+            const lastIdx = pageCollection.getPageCount() - 1;
             if (dx > 0) {
-              if (isLastBackRotateEnabled && currentPageIndexRef.current === lastIdx) {
-                gesture.mode = 'book-rotate-back';
+              if (currentPageIndexRef.current > 0) {
                 ui.app.isUserTouch = false;
                 ui.app.isUserMove = false;
-                if (startBookRotate(preLastIdx)) {
-                  const prog = 1 - Math.max(0.01, Math.min(0.99, dx / (pw * 0.72)));
-                  applyBookRotateFrame(prog);
+                if (lastIdx >= 1 && currentPageIndexRef.current === lastIdx) {
+                  if (startBack3DStage(lastIdx, lastIdx - 1, 'backward', true)) {
+                    gesture.mode = 'back3d-drag';
+                    const dragFrac = Math.max(0.01, Math.min(0.99, dx / (pw * 0.85)));
+                    if (soundEnabledRef.current) startCurlSound('backward');
+                    emitGestureCurlAudio(dragFrac, 'backward');
+                    applyBack3DFrame(1 - dragFrac);
+                    return;
+                  }
                 }
-              } else if (currentPageIndexRef.current > 0) {
+                if (lastIdx >= 2 && currentPageIndexRef.current === 1) {
+                  if (startBack3DStage(1, 0, 'backward', true)) {
+                    gesture.mode = 'back3d-drag';
+                    const dragFrac = Math.max(0.01, Math.min(0.99, dx / (pw * 0.85)));
+                    if (soundEnabledRef.current) startCurlSound('backward');
+                    emitGestureCurlAudio(dragFrac, 'backward');
+                    applyBack3DFrame(1 - dragFrac);
+                    return;
+                  }
+                }
                 gesture.mode = 'back-drag';
-                ui.app.isUserTouch = false;
-                ui.app.isUserMove = false;
                 const corner = gesture.startPt.y < ph / 2 ? 'top' : 'bottom';
                 if (startBackCurl(currentPageIndexRef.current - 1, corner, true)) {
                   const prog = Math.max(0.02, Math.min(0.99, dx / (pw * 0.72)));
+                  if (soundEnabledRef.current) startCurlSound('backward');
+                  emitGestureCurlAudio(prog, 'backward');
                   applyBackCurlFrame(prog);
                 }
               } else {
@@ -1021,18 +1400,36 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
                 render?.finishAnimation?.();
                 fc.reset?.();
               }
-              if (isLastBackRotateEnabled && currentPageIndexRef.current === preLastIdx) {
-                gesture.mode = 'book-rotate-forward';
+              if (lastIdx >= 2 && currentPageIndexRef.current === 0) {
                 ui.app.isUserTouch = false;
                 ui.app.isUserMove = false;
-                if (startBookRotate(lastIdx)) {
-                  const prog = Math.max(0.01, Math.min(0.99, -dx / (pw * 0.72)));
-                  applyBookRotateFrame(prog);
+                if (startBack3DStage(0, 1, 'forward', true)) {
+                  gesture.mode = 'back3d-drag';
+                  const dragFrac = Math.max(0.01, Math.min(0.99, -dx / (pw * 0.85)));
+                  if (soundEnabledRef.current) startCurlSound('forward');
+                  emitGestureCurlAudio(dragFrac, 'forward');
+                  applyBack3DFrame(dragFrac);
+                  return;
                 }
-              } else if (currentPageIndexRef.current < pageCollection.getPageCount() - 1) {
+              }
+              if (lastIdx >= 1 && currentPageIndexRef.current === lastIdx - 1) {
+                ui.app.isUserTouch = false;
+                ui.app.isUserMove = false;
+                if (startBack3DStage(lastIdx - 1, lastIdx, 'forward', true)) {
+                  gesture.mode = 'back3d-drag';
+                  const dragFrac = Math.max(0.01, Math.min(0.99, -dx / (pw * 0.85)));
+                  if (soundEnabledRef.current) startCurlSound('forward');
+                  emitGestureCurlAudio(dragFrac, 'forward');
+                  applyBack3DFrame(dragFrac);
+                  return;
+                }
+              }
+              if (currentPageIndexRef.current < lastIdx) {
                 gesture.mode = 'forward';
                 const edgeOriginX = Math.max(gesture.startPt.x, pw - 6);
                 gesture.forwardShiftX = edgeOriginX - gesture.startPt.x;
+                if (soundEnabledRef.current) startCurlSound('forward');
+                emitGestureCurlAudio(Math.max(0.01, Math.min(0.99, -dx / Math.max(80, pw * 0.85))), 'forward');
                 ui.app.startUserTouch({ x: edgeOriginX, y: gesture.startPt.y });
                 ui.app.userMove(
                   { x: Math.max(-pw, pt.x + gesture.forwardShiftX), y: pt.y },
@@ -1040,6 +1437,10 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
                 );
               } else {
                 gesture.mode = 'boundary';
+                const corner = gesture.startPt.y < ph / 2 ? 'top' : 'bottom';
+                gesture.active = false;
+                gesture.mode = 'pending';
+                triggerLastPageClose(corner);
               }
             }
           }
@@ -1050,25 +1451,24 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           return;
         }
 
-        if (gesture.mode === 'book-rotate-forward' && bookRotate.active) {
-          const prog = Math.max(0.01, Math.min(0.99, -dx / (pw * 0.72)));
-          applyBookRotateFrame(prog);
-          return;
-        }
-
-        if (gesture.mode === 'book-rotate-back' && bookRotate.active) {
-          const prog = 1 - Math.max(0.01, Math.min(0.99, dx / (pw * 0.72)));
-          applyBookRotateFrame(prog);
+        if (gesture.mode === 'back3d-drag' && lastClose.active) {
+          const isFwd = lastClose.direction === 'forward';
+          const signedDx = isFwd ? -dx : dx;
+          const dragFrac = Math.max(0.01, Math.min(0.99, signedDx / (pw * 0.85)));
+          emitGestureCurlAudio(dragFrac, lastClose.direction);
+          applyBack3DFrame(isFwd ? dragFrac : 1 - dragFrac);
           return;
         }
 
         if (gesture.mode === 'back-drag' && backCurl.active) {
           const prog = Math.max(0.02, Math.min(0.99, dx / (pw * 0.72)));
+          emitGestureCurlAudio(prog, 'backward');
           applyBackCurlFrame(prog);
           return;
         }
 
         if (gesture.mode === 'forward') {
+          emitGestureCurlAudio(Math.max(0.01, Math.min(0.99, -dx / Math.max(80, pw * 0.85))), 'forward');
           ui.app.userMove(
             { x: Math.max(-pw, pt.x + gesture.forwardShiftX), y: pt.y },
             isTouch
@@ -1085,6 +1485,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         gesture.mode = 'pending';
 
         if (mode === 'boundary') {
+          stopCurlSound(false);
           return;
         }
 
@@ -1092,30 +1493,29 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         const ph = render?.getRect?.()?.height || dims.pageH;
         const dx = pt.x - startPt.x;
         const dt = Date.now() - startTime;
+        const swipeSpeed = Math.min(1.4, Math.max(0.72, Math.abs(dx) / Math.max(120, dt * 0.75)));
 
-        if (mode === 'book-rotate-forward' && bookRotate.active) {
-          const dragFrac = Math.max(0, Math.min(1, -dx / (pw * 0.72)));
-          const shouldCommit = dragFrac >= 0.32 || (-dx > 22 && dt < 340);
+        if (mode === 'back3d-drag' && lastClose.active) {
+          const isFwd = lastClose.direction === 'forward';
+          const signedDx = isFwd ? -dx : dx;
+          const dragFrac = Math.max(0, Math.min(1, signedDx / (pw * 0.85)));
+          const shouldCommit = dragFrac >= 0.25 || (signedDx > 22 && dt < 340);
           if (shouldCommit) {
-            const now = Date.now();
-            const dtF = now - lastFlipTimeRef.current;
-            lastFlipTimeRef.current = now;
-            triggerAudio(dtF < 220 ? 1.25 : 1);
+            lastFlipTimeRef.current = Date.now();
+            const isCoverDrag =
+              lastClose.variant === 'front' ||
+              pages[pageElements.length - 1]?.template === 'cover-back';
+            if (isCoverDrag && soundEnabledRef.current) {
+              stopCurlSound(true);
+              playCoverFlipSound(lastClose.direction, swipeSpeed);
+            } else if (!isCurlSoundActive()) {
+              triggerAudio(swipeSpeed, lastClose.direction);
+            }
+          } else {
+            stopCurlSound(false);
           }
-          animateBookRotate(bookRotate.prog, shouldCommit ? 1 : 0, shouldCommit);
-          return;
-        }
-
-        if (mode === 'book-rotate-back' && bookRotate.active) {
-          const dragFrac = Math.max(0, Math.min(1, dx / (pw * 0.72)));
-          const shouldCommit = dragFrac >= 0.32 || (dx > 22 && dt < 340);
-          if (shouldCommit) {
-            const now = Date.now();
-            const dtB = now - lastFlipTimeRef.current;
-            lastFlipTimeRef.current = now;
-            triggerAudio(dtB < 220 ? 1.25 : 1);
-          }
-          animateBookRotate(bookRotate.prog, shouldCommit ? 0 : 1, shouldCommit);
+          const targetT = isFwd ? (shouldCommit ? 1 : 0) : shouldCommit ? 0 : 1;
+          animateBack3D(lastClose.t, targetT, shouldCommit);
           return;
         }
 
@@ -1124,7 +1524,9 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           const shouldCommit = dragFrac >= 0.32 || (dx > 22 && dt < 340);
           if (shouldCommit) {
             lastFlipTimeRef.current = Date.now();
-            triggerAudio();
+            if (!isCurlSoundActive()) triggerAudio(swipeSpeed, 'backward');
+          } else {
+            stopCurlSound(false);
           }
           animateBackCurl(backCurl.prog, shouldCommit ? 1 : 0, shouldCommit);
           return;
@@ -1141,7 +1543,8 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
             fc.getCalculation()
           ) {
             lastFlipTimeRef.current = Date.now();
-            triggerAudio(1.2);
+            stopCurlSound(true);
+            triggerAudio(swipeSpeed, 'forward');
             const pos = fc.getCalculation().getPosition();
             const bounds = fc.getBoundsRect();
             const targetY = fc.getCalculation().getCorner() === 'bottom' ? bounds.height : 0;
@@ -1160,8 +1563,21 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           triggerNativeBackCurl(corner);
         } else {
           finishActiveBackCurlIfCommit();
-          finishActiveBookRotateIfCommit();
-          if (currentPageIndexRef.current >= pageCollection.getPageCount() - 1) return;
+          const lastIdx = pageCollection.getPageCount() - 1;
+          if (currentPageIndexRef.current >= lastIdx) {
+            triggerLastPageClose(corner);
+            return;
+          }
+          if (lastIdx >= 2 && currentPageIndexRef.current === 0) {
+            if (triggerBack3DFlip(0, 1, 'forward')) {
+              return;
+            }
+          }
+          if (lastIdx >= 1 && currentPageIndexRef.current === lastIdx - 1) {
+            if (triggerBack3DFlip(lastIdx - 1, lastIdx, 'forward')) {
+              return;
+            }
+          }
           if (fc && fc.getCalculation && fc.getCalculation()) {
             render?.finishAnimation?.();
             fc.reset?.();
@@ -1173,15 +1589,97 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           if (dtTap < 75) return;
           lastFlipTimeRef.current = now;
           triggerAudio(dtTap < 220 ? 1.25 : 1);
-          if (isLastBackRotateEnabled && currentPageIndexRef.current === preLastIdx) {
-            triggerBookRotateForward();
-          } else {
-            ui.app.flipNext(corner);
-          }
+          ui.app.flipNext(corner);
         }
       };
 
+      // Allow links, Download, Add to Cart, and page-jump buttons inside pages to receive native clicks cleanly
+      const origCheckTarget = ui.checkTarget?.bind(ui);
+      const isInteractiveBookControl = (target: EventTarget | null) => {
+        if (!target || !(target as Element).closest) return false;
+        return Boolean(
+          (target as Element).closest(
+            '[data-book-link], [data-book-download], [data-book-cart], [data-book-page], [data-pdf-link], a[href]'
+          )
+        );
+      };
+      ui.checkTarget = function (target: EventTarget | null) {
+        if (isInteractiveBookControl(target)) return false;
+        return origCheckTarget ? origCheckTarget(target) : true;
+      };
+
+      const handlePageActionClick = (e: Event) => {
+        const el = e.target as Element | null;
+        if (!el || !el.closest) return;
+
+        const dlBtn = el.closest('[data-book-download]') as HTMLElement | null;
+        if (dlBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          const fileName = dlBtn.getAttribute('data-download-name') || 'edition-guide.txt';
+          const content = dlBtn.getAttribute('data-download-content') || `${book.title}\n${book.author}\n`;
+          try {
+            const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          } catch {
+            // ignore download failure
+          }
+          showActionToast(`Downloaded · ${fileName}`);
+          return;
+        }
+
+        const cartBtn = el.closest('[data-book-cart]') as HTMLElement | null;
+        if (cartBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          cartCountRef.current += 1;
+          const title = cartBtn.getAttribute('data-cart-title') || book.title;
+          const price = cartBtn.getAttribute('data-cart-price') || '';
+          const spanEl = cartBtn.querySelector('span');
+          if (spanEl) {
+            spanEl.textContent = 'Added to Cart';
+            setTimeout(() => {
+              const origLabel = cartBtn.getAttribute('data-original-label') || 'Add to Cart';
+              spanEl.textContent = origLabel;
+            }, 1800);
+          }
+          showActionToast(
+            `Added to cart · ${title}${price ? ` (${price})` : ''} · ${cartCountRef.current} item${cartCountRef.current > 1 ? 's' : ''}`
+          );
+          return;
+        }
+
+        const pageBtn = el.closest('[data-book-page]') as HTMLElement | null;
+        if (pageBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          const targetPage = parseInt(pageBtn.getAttribute('data-book-page') || '1', 10);
+          if (!isNaN(targetPage)) {
+            goToPageIndex(Math.max(0, targetPage - 1));
+          }
+          return;
+        }
+
+        const linkEl = el.closest('a[data-book-link], a[href]') as HTMLAnchorElement | null;
+        if (linkEl) {
+          e.stopPropagation();
+        }
+      };
+
+      hostEl.addEventListener('click', handlePageActionClick, true);
+      detachPageActions = () => hostEl.removeEventListener('click', handlePageActionClick, true);
+
       ui.onMouseDown = function (e: MouseEvent) {
+        if (isInteractiveBookControl(e.target)) {
+          return;
+        }
         if (render?.getOrientation?.() !== 'portrait') {
           origMouseDown(e);
           return;
@@ -1212,6 +1710,9 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       };
 
       ui.onTouchStart = function (t: TouchEvent) {
+        if (isInteractiveBookControl(t.target)) {
+          return;
+        }
         if (ui.checkTarget(t.target) && t.changedTouches.length > 0) {
           const touch = t.changedTouches[0];
           const pt = ui.getMousePos(touch.clientX, touch.clientY);
@@ -1309,53 +1810,6 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
         pageObj.__gutterPatched = true;
         pageObj.setDensity('soft');
         pageObj.setDrawingDensity('soft');
-
-        const origDrawSoft = pageObj.drawSoft?.bind(pageObj);
-        if (origDrawSoft) {
-          pageObj.drawSoft = function (globalPos: { x: number; y: number }, baseStyle: string = '') {
-            if (
-              this !== this.render.flippingPage ||
-              this.render.getOrientation() === 'portrait' ||
-              this.render.bottomPage === this.render.flippingPage
-            ) {
-              return origDrawSoft(globalPos, baseStyle);
-            }
-
-            const rect = this.render.getRect();
-            const pw = rect.pageWidth;
-            const dir = this.render.getDirection();
-            // Hide the 22px inner gutter strip of the flipping page while it is actively turning;
-            // once the flip completes, simpleDraw() clears clip-path so 100% of the page shows.
-            const gutterHidePx = Math.min(24, Math.round(pw * 0.055));
-            const cosA = Math.cos(this.state.angle);
-            const sinA = Math.sin(this.state.angle);
-
-            let polyPoints = 'polygon( ';
-            for (const pt of this.state.area) {
-              if (pt !== null) {
-                const local =
-                  dir === 1
-                    ? { x: -pt.x + this.state.position.x, y: pt.y - this.state.position.y }
-                    : { x: pt.x - this.state.position.x, y: pt.y - this.state.position.y };
-                let rx = local.x * cosA + local.y * sinA;
-                const ry = local.y * cosA - local.x * sinA;
-                rx = dir === 1 ? Math.max(gutterHidePx, rx) : Math.min(pw - gutterHidePx, rx);
-                polyPoints += `${rx.toFixed(1)}px ${ry.toFixed(1)}px, `;
-              }
-            }
-            polyPoints = polyPoints.slice(0, -2) + ')';
-
-            const transformCss =
-              this.render.isSafari() && this.state.angle === 0
-                ? `transform: translate(${globalPos.x}px, ${globalPos.y}px);`
-                : `transform: translate3d(${globalPos.x}px, ${globalPos.y}px, 0) rotate(${this.state.angle}rad);`;
-
-            this.element.style.cssText =
-              baseStyle +
-              `transform-origin: 0 0; clip-path: ${polyPoints}; -webkit-clip-path: ${polyPoints};` +
-              transformCss;
-          };
-        }
       };
 
       for (const p of pageCollection.getPages()) {
@@ -1538,6 +1992,10 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       const origIsPointOnCorners = fc.isPointOnCorners.bind(fc);
       fc.isPointOnCorners = function (globalPos: { x: number; y: number }) {
         if (this.render.getOrientation() === 'portrait') {
+          const spreads = pageCollection.getSpread();
+          const cur = pageCollection.getCurrentSpreadIndex();
+          // Suppress 2D corner-peel hover on Front Cover and last two pages where 3D flip takes over
+          if (cur >= spreads.length - 2 || (spreads.length >= 3 && cur === 0)) return false;
           const b = this.render.boundsRect || this.getBoundsRect();
           const pw = b.pageWidth;
           const ph = b.height;
@@ -1589,8 +2047,6 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           const bounds = this.getBoundsRect();
           const targetY = this.calc.getCorner() === 'bottom' ? bounds.height : 0;
           if (pos.x <= bounds.pageWidth * 0.55) {
-            lastFlipTimeRef.current = Date.now();
-            triggerAudio();
             this.animateFlippingTo(pos, { x: -bounds.pageWidth, y: targetY }, true);
           } else {
             this.animateFlippingTo(pos, { x: bounds.pageWidth, y: targetY }, false);
@@ -1598,6 +2054,27 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
           return;
         }
         origStopMove();
+      };
+
+      // Single source of truth for StPageFlip audio: velocity-aware release/commit
+      const origAnimateFlippingTo = fc.animateFlippingTo.bind(fc);
+      fc.animateFlippingTo = function (startPt: any, targetPt: any, isTurned: boolean, ...rest: any[]) {
+        const hadCurl = isCurlSoundActive();
+        if (isTurned) {
+          const now = Date.now();
+          const dt = now - lastFlipTimeRef.current;
+          if (dt > 160 && !hadCurl) {
+            lastFlipTimeRef.current = now;
+            if (soundEnabledRef.current) {
+              playPageTurnSound(dt < 260 ? 1.15 : 1, dragDir);
+            }
+          }
+          stopCurlSound(true);
+          dragDir = 'neutral';
+        } else {
+          stopCurlSound(false);
+        }
+        return origAnimateFlippingTo(startPt, targetPt, isTurned, ...rest);
       };
 
       // 11. Portrait Back uses Native StPageFlip Reverse-Next Curl; Portrait Forward opens from Right corner
@@ -1613,12 +2090,15 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       const origFlipNext = fc.flipNext.bind(fc);
       fc.flipNext = function (corner: 'top' | 'bottom' = 'bottom') {
         if (this.render.getOrientation() === 'portrait') {
-          if (isLastBackRotateEnabled && currentPageIndexRef.current === preLastIdx) {
-            triggerBookRotateForward();
-            return;
-          }
           const spreads = pageCollection.getSpread();
-          if (pageCollection.getCurrentSpreadIndex() >= spreads.length - 1) return;
+          const cur = pageCollection.getCurrentSpreadIndex();
+          if (cur >= spreads.length - 1) return;
+          if (spreads.length >= 3 && cur === 0) {
+            if (triggerBack3DFlip(0, 1, 'forward')) return;
+          }
+          if (spreads.length >= 2 && cur === spreads.length - 2) {
+            if (triggerBack3DFlip(cur, cur + 1, 'forward')) return;
+          }
           const b = this.render.boundsRect || this.getBoundsRect();
           this.flip({
             x: b.pageWidth - 16,
@@ -1638,31 +2118,545 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       onPageSelectRef.current?.(Math.min(actualMaxIdx, newPageIdx));
     });
 
+    let lastFoldX: number | null = null;
+    let lastFoldMs = 0;
+    let foldOriginX: number | null = null;
+    let dragDir: FlipDirection = 'neutral';
+
+    const trackFoldDir = (ev: MouseEvent | TouchEvent) => {
+      const point =
+        'touches' in ev && ev.touches && ev.touches.length > 0
+          ? ev.touches[0]
+          : (ev as MouseEvent);
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (foldOriginX === null) foldOriginX = point.clientX;
+      if (lastFoldX !== null) {
+        const dxMove = point.clientX - lastFoldX;
+        if (Math.abs(dxMove) > 2) {
+          dragDir = dxMove < 0 ? 'forward' : 'backward';
+        }
+        if (soundEnabledRef.current) {
+          const dtSec = Math.max(0.008, (nowMs - lastFoldMs) / 1000);
+          const spanPx = Math.max(100, dims.pageW * 0.9);
+          const prog = Math.max(0, Math.min(1, Math.abs(point.clientX - foldOriginX) / spanPx));
+          const vel = Math.abs(dxMove) / spanPx / dtSec;
+          updateCurlSound(prog, vel, dragDir);
+        }
+      }
+      lastFoldX = point.clientX;
+      lastFoldMs = nowMs;
+    };
+
     pf.on('changeState', (e: any) => {
       const state = e.data;
-      if (state === 'flipping' || state === 'user_fold') {
+      if (state === 'user_fold') {
         setIsFlipping(true);
-        if (state === 'flipping') {
-          const now = Date.now();
-          const dt = now - lastFlipTimeRef.current;
-          if (dt > 45) {
-            lastFlipTimeRef.current = now;
-            if (soundEnabledRef.current) {
-              playPageTurnSound(dt < 220 ? 1.25 : 1);
-            }
-          }
+        lastFoldX = null;
+        foldOriginX = null;
+        lastFoldMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        dragDir = 'neutral';
+        warmUpAudio();
+        if (soundEnabledRef.current && !isCurlSoundActive()) {
+          startCurlSound('neutral');
         }
+        window.addEventListener('mousemove', trackFoldDir, { passive: true });
+        window.addEventListener('touchmove', trackFoldDir, { passive: true });
+      } else if (state === 'flipping') {
+        setIsFlipping(true);
+        window.removeEventListener('mousemove', trackFoldDir);
+        window.removeEventListener('touchmove', trackFoldDir);
+        lastFoldX = null;
+        foldOriginX = null;
       } else if (state === 'read') {
         setIsFlipping(false);
+        stopCurlSound(false);
+        window.removeEventListener('mousemove', trackFoldDir);
+        window.removeEventListener('touchmove', trackFoldDir);
+        lastFoldX = null;
+        foldOriginX = null;
       }
     });
+
+    // =========================================================================
+    // DESKTOP SPREAD 3D RIGID HARDCOVER FLIP (Front & Back Covers)
+    // Mirrors the Mobile 3D hardcover flip physics on desktop double spreads:
+    //   Front Cover: idx 0 <-> open spread (1, 2)
+    //   Back Cover:  last open spread (N-3, N-2) <-> closed back cover (N-1)
+    // Inner pages stay on StPageFlip's smooth soft diagonal curl.
+    // =========================================================================
+    const deskCover = {
+      rafId: null as number | null,
+      active: false,
+      isDragging: false,
+      commitOnEnd: false,
+      variant: 'front' as 'front' | 'back',
+      direction: 'forward' as 'forward' | 'backward',
+      fromIdx: 0,
+      toIdx: 0,
+      t: 0,
+      pw: dims.pageW,
+      stageEl: null as HTMLDivElement | null,
+      leafEl: null as HTMLDivElement | null,
+      frontShadeEl: null as HTMLDivElement | null,
+      backShadeEl: null as HTMLDivElement | null,
+      underShadeEl: null as HTMLDivElement | null,
+    };
+
+    const cleanupDesktopCover3D = (restoreIdx?: number, notifySelect = false) => {
+      if (deskCover.rafId !== null) {
+        cancelAnimationFrame(deskCover.rafId);
+        deskCover.rafId = null;
+      }
+      const containerEl = hostEl.parentElement;
+      const idx = typeof restoreIdx === 'number' ? restoreIdx : currentPageIndexRef.current;
+
+      // Prepare & paint the real underlying spread BEFORE tearing down the 3D overlay
+      if (deskCover.active) {
+        try {
+          pf.turnToPage(idx);
+        } catch {
+          // ignore
+        }
+        render?.drawFrame?.();
+        if (containerEl) {
+          const lastIdx = pageElements.length - 1;
+          containerEl.classList.toggle('is-cover-closed', idx === 0);
+          containerEl.classList.toggle('is-back-closed', lastIdx > 0 && idx >= lastIdx);
+        }
+        if (notifySelect && idx !== currentPageIndexRef.current) {
+          currentPageIndexRef.current = idx;
+          setCurrentPageIndex(idx);
+          const actualMaxIdx = Math.max(0, (book.pages?.length || pageElements.length) - 1);
+          onPageSelectRef.current?.(Math.min(actualMaxIdx, idx));
+        }
+      }
+
+      hostEl.style.visibility = '';
+      if (containerEl) {
+        containerEl.style.transform = '';
+        containerEl.classList.remove('is-desktop-cover3d');
+      }
+      if (deskCover.stageEl && deskCover.stageEl.parentElement) {
+        deskCover.stageEl.parentElement.removeChild(deskCover.stageEl);
+      }
+
+      setIsFlipping(false);
+      deskCover.active = false;
+      deskCover.isDragging = false;
+      deskCover.commitOnEnd = false;
+      deskCover.stageEl = null;
+      deskCover.leafEl = null;
+      deskCover.frontShadeEl = null;
+      deskCover.backShadeEl = null;
+      deskCover.underShadeEl = null;
+    };
+
+    const buildDesktopFace = (idx: number, className: string) => {
+      const face = document.createElement('div');
+      face.className = className;
+      const src = pageElements[idx];
+      if (src) {
+        const clone = src.cloneNode(true) as HTMLElement;
+        clone.classList.remove('portrait-curl-back', 'curl-dir-next', 'curl-dir-prev');
+        clone.style.cssText =
+          'display:block;position:relative;width:100%;height:100%;left:0;top:0;margin:0;clip-path:none;-webkit-clip-path:none;transform:none;opacity:1;visibility:visible;';
+        clone.querySelectorAll('img').forEach((img) => {
+          img.decoding = 'sync';
+          img.loading = 'eager';
+        });
+        if (clone.querySelector('.is-cover') || clone.classList.contains('is-cover')) {
+          face.classList.add('is-cover-face');
+        }
+        face.appendChild(clone);
+      }
+      const shade = document.createElement('div');
+      shade.className = 'desktop-cover3d-shade';
+      face.appendChild(shade);
+      return { face, shade };
+    };
+
+    const applyDesktopFrame = (rawT: number) => {
+      if (!deskCover.active || !deskCover.leafEl) return;
+      const t = Math.max(0, Math.min(1, rawT));
+      deskCover.t = t;
+      const containerEl = hostEl.parentElement;
+      const angle = -180 * t; // 0deg (right side) -> -180deg (left side)
+      const mid = Math.sin(t * Math.PI);
+      const liftZ = mid * 14;
+
+      if (containerEl) {
+        const txPct = deskCover.variant === 'front' ? -25 + 25 * t : 25 * t;
+        containerEl.style.transform = `translate3d(${txPct.toFixed(2)}%, 0, 0)`;
+      }
+
+      deskCover.leafEl.style.transform = `translate3d(0, 0, ${liftZ.toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
+
+      if (deskCover.frontShadeEl) {
+        deskCover.frontShadeEl.style.opacity = (t <= 0.5 ? 0.28 * mid : 0).toFixed(3);
+      }
+      if (deskCover.backShadeEl) {
+        deskCover.backShadeEl.style.opacity = (t >= 0.5 ? 0.28 * mid : 0).toFixed(3);
+      }
+      if (deskCover.underShadeEl) {
+        const shadow =
+          deskCover.variant === 'front'
+            ? Math.min(0.42, 0.36 * Math.sin(Math.min(1, t * 1.15) * Math.PI))
+            : Math.min(0.42, 0.36 * mid);
+        deskCover.underShadeEl.style.opacity = shadow.toFixed(3);
+      }
+    };
+
+    const startDesktopCoverStage = (
+      variant: 'front' | 'back',
+      direction: 'forward' | 'backward',
+      isDrag: boolean
+    ): boolean => {
+      if (dims.isMobileLayout) return false;
+      const lastIdx = pageElements.length - 1;
+      if (variant === 'front' && pageElements.length < 3) return false;
+      if (variant === 'back' && pageElements.length < 4) return false;
+      const containerEl = hostEl.parentElement;
+      if (!containerEl) return false;
+
+      if (deskCover.active) {
+        cleanupDesktopCover3D(currentPageIndexRef.current, false);
+      }
+
+      const pw = render?.getRect?.()?.pageWidth || dims.pageW;
+      const stageEl = document.createElement('div');
+      stageEl.className = 'desktop-cover3d-stage';
+      stageEl.style.perspective = `${Math.round(pw * 3.8)}px`;
+
+      let frontIdx: number;
+      let backIdx: number;
+      let underIdx: number;
+      let underSide: 'left' | 'right';
+      let fromIdx: number;
+      let toIdx: number;
+
+      if (variant === 'front') {
+        frontIdx = 0;
+        backIdx = 1;
+        underIdx = 2;
+        underSide = 'right';
+        fromIdx = direction === 'forward' ? 0 : 1;
+        toIdx = direction === 'forward' ? 1 : 0;
+      } else {
+        frontIdx = lastIdx - 1;
+        backIdx = lastIdx;
+        underIdx = lastIdx - 2;
+        underSide = 'left';
+        fromIdx = direction === 'forward' ? lastIdx - 2 : lastIdx;
+        toIdx = direction === 'forward' ? lastIdx : lastIdx - 2;
+      }
+
+      const underEl = document.createElement('div');
+      underEl.className =
+        underSide === 'right' ? 'desktop-cover3d-under-right' : 'desktop-cover3d-under-left';
+      if (pageElements[underIdx]) {
+        const underClone = pageElements[underIdx].cloneNode(true) as HTMLElement;
+        underClone.style.cssText =
+          'display:block;position:relative;width:100%;height:100%;left:0;top:0;margin:0;clip-path:none;-webkit-clip-path:none;transform:none;opacity:1;visibility:visible;';
+        underEl.appendChild(underClone);
+      }
+      const underShade = document.createElement('div');
+      underShade.className = 'desktop-cover3d-under-shade';
+      underEl.appendChild(underShade);
+      stageEl.appendChild(underEl);
+
+      const leafEl = document.createElement('div');
+      leafEl.className = 'desktop-cover3d-leaf';
+      const frontBuilt = buildDesktopFace(frontIdx, 'desktop-cover3d-face desktop-cover3d-face-front');
+      const backBuilt = buildDesktopFace(backIdx, 'desktop-cover3d-face desktop-cover3d-face-back');
+      const edgeEl = document.createElement('div');
+      edgeEl.className = 'desktop-cover3d-edge';
+      leafEl.appendChild(frontBuilt.face);
+      leafEl.appendChild(backBuilt.face);
+      leafEl.appendChild(edgeEl);
+      stageEl.appendChild(leafEl);
+
+      containerEl.classList.add('is-desktop-cover3d');
+      hostEl.style.visibility = 'hidden';
+      containerEl.appendChild(stageEl);
+      setIsFlipping(true);
+
+      deskCover.active = true;
+      deskCover.isDragging = isDrag;
+      deskCover.commitOnEnd = false;
+      deskCover.variant = variant;
+      deskCover.direction = direction;
+      deskCover.fromIdx = fromIdx;
+      deskCover.toIdx = toIdx;
+      deskCover.pw = pw;
+      deskCover.stageEl = stageEl;
+      deskCover.leafEl = leafEl;
+      deskCover.frontShadeEl = frontBuilt.shade;
+      deskCover.backShadeEl = backBuilt.shade;
+      deskCover.underShadeEl = underShade;
+
+      applyDesktopFrame(direction === 'forward' ? 0 : 1);
+      return true;
+    };
+
+    const animateDesktopCover3D = (fromT: number, toT: number, commitOnEnd: boolean) => {
+      if (!deskCover.active) return;
+      if (deskCover.rafId !== null) {
+        cancelAnimationFrame(deskCover.rafId);
+        deskCover.rafId = null;
+      }
+      deskCover.isDragging = false;
+      deskCover.commitOnEnd = commitOnEnd;
+      const destIdx = commitOnEnd ? deskCover.toIdx : deskCover.fromIdx;
+      const duration = Math.max(240, Math.round(680 * Math.abs(toT - fromT)));
+      const startTime = performance.now();
+
+      const step = (now: number) => {
+        if (!deskCover.active) return;
+        const u = Math.min(1, (now - startTime) / duration);
+        const eased = u < 0.5 ? 8 * u * u * u * u : 1 - Math.pow(-2 * u + 2, 4) / 2;
+        const t = fromT + (toT - fromT) * eased;
+        applyDesktopFrame(t);
+        if (u < 1) {
+          deskCover.rafId = requestAnimationFrame(step);
+        } else {
+          deskCover.rafId = null;
+          cleanupDesktopCover3D(destIdx, commitOnEnd);
+        }
+      };
+
+      applyDesktopFrame(fromT);
+      deskCover.rafId = requestAnimationFrame(step);
+    };
+
+    const triggerDesktopCover3D = (
+      variant: 'front' | 'back',
+      direction: 'forward' | 'backward'
+    ): boolean => {
+      if (dims.isMobileLayout) return false;
+      if (deskCover.active) return true;
+      const now = Date.now();
+      const dt = now - lastFlipTimeRef.current;
+      if (dt < 75) return true;
+      if (!startDesktopCoverStage(variant, direction, false)) return false;
+      lastFlipTimeRef.current = now;
+      if (soundEnabledRef.current) {
+        playCoverFlipSound(direction);
+      }
+      animateDesktopCover3D(direction === 'forward' ? 0 : 1, direction === 'forward' ? 1 : 0, true);
+      return true;
+    };
+
+    desktopCoverCtrlRef.current = {
+      triggerFront: (dir) => triggerDesktopCover3D('front', dir),
+      triggerBack: (dir) => triggerDesktopCover3D('back', dir),
+      cancel: () => cleanupDesktopCover3D(currentPageIndexRef.current, false),
+    };
+
+    // Capture-phase Desktop Cover click & drag handler (keeps interactive links/buttons 100% clickable)
+    let deskDragState: {
+      startX: number;
+      moved: boolean;
+      variant: 'front' | 'back';
+      direction: 'forward' | 'backward';
+      lastT: number;
+      lastMs: number;
+    } | null = null;
+
+    const getClientX = (ev: MouseEvent | TouchEvent): number =>
+      'touches' in ev && ev.touches.length > 0
+        ? ev.touches[0].clientX
+        : 'changedTouches' in ev && ev.changedTouches.length > 0
+        ? ev.changedTouches[0].clientX
+        : (ev as MouseEvent).clientX;
+
+    const onDesktopCoverMove = (ev: MouseEvent | TouchEvent) => {
+      if (!deskDragState || !deskCover.active || !deskCover.isDragging) return;
+      const dx = getClientX(ev) - deskDragState.startX;
+      if (Math.abs(dx) > 6 && !deskDragState.moved) {
+        deskDragState.moved = true;
+        if (soundEnabledRef.current) startCurlSound(deskDragState.direction);
+      }
+      const span = Math.max(120, deskCover.pw * 0.95);
+      const rawT =
+        deskDragState.direction === 'forward'
+          ? Math.max(0, Math.min(1, -dx / span))
+          : Math.max(0, Math.min(1, 1 - dx / span));
+      if (deskDragState.moved && soundEnabledRef.current) {
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const dtSec = Math.max(0.008, (nowMs - deskDragState.lastMs) / 1000);
+        const vel = Math.abs(rawT - deskDragState.lastT) / dtSec;
+        deskDragState.lastT = rawT;
+        deskDragState.lastMs = nowMs;
+        updateCurlSound(
+          deskDragState.direction === 'forward' ? rawT : 1 - rawT,
+          vel,
+          deskDragState.direction
+        );
+      }
+      applyDesktopFrame(rawT);
+    };
+
+    const onDesktopCoverEnd = () => {
+      window.removeEventListener('mousemove', onDesktopCoverMove);
+      window.removeEventListener('mouseup', onDesktopCoverEnd);
+      window.removeEventListener('touchmove', onDesktopCoverMove);
+      window.removeEventListener('touchend', onDesktopCoverEnd);
+      if (!deskDragState || !deskCover.active) {
+        deskDragState = null;
+        stopCurlSound(false);
+        return;
+      }
+      const { moved, direction } = deskDragState;
+      deskDragState = null;
+      const t = deskCover.t;
+      if (!moved) {
+        stopCurlSound(false);
+        if (soundEnabledRef.current) playCoverFlipSound(direction);
+        animateDesktopCover3D(t, direction === 'forward' ? 1 : 0, true);
+      } else if (direction === 'forward') {
+        const commit = t >= 0.16;
+        stopCurlSound(commit);
+        if (commit && soundEnabledRef.current) playCoverFlipSound('forward');
+        animateDesktopCover3D(t, commit ? 1 : 0, commit);
+      } else {
+        const commit = t <= 0.84;
+        stopCurlSound(commit);
+        if (commit && soundEnabledRef.current) playCoverFlipSound('backward');
+        animateDesktopCover3D(t, commit ? 0 : 1, commit);
+      }
+    };
+
+    const onDesktopCoverDown = (ev: MouseEvent | TouchEvent) => {
+      if (dims.isMobileLayout || deskCover.active) return;
+      if ('button' in ev && ev.button !== 0) return;
+      const target = ev.target as HTMLElement | null;
+      if (
+        target &&
+        target.closest(
+          'a, button, input, select, textarea, [data-goto-page], [data-pdf-link], .interactive-link'
+        )
+      ) {
+        return;
+      }
+      const lastIdx = pageElements.length - 1;
+      if (lastIdx < 2) return;
+      const cur = currentPageIndexRef.current;
+      const rect = hostEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const cx = getClientX(ev);
+      const isRightHalf = cx >= rect.left + rect.width / 2;
+
+      let variant: 'front' | 'back' | null = null;
+      let direction: 'forward' | 'backward' = 'forward';
+
+      if (cur === 0 && pageElements.length >= 3) {
+        variant = 'front';
+        direction = 'forward';
+      } else if ((cur === 1 || cur === 2) && !isRightHalf && pageElements.length >= 3) {
+        variant = 'front';
+        direction = 'backward';
+      } else if (
+        cur >= lastIdx - 2 &&
+        cur < lastIdx &&
+        isRightHalf &&
+        pageElements.length >= 4
+      ) {
+        variant = 'back';
+        direction = 'forward';
+      } else if (cur >= lastIdx && pageElements.length >= 4) {
+        variant = 'back';
+        direction = 'backward';
+      }
+
+      if (!variant) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      warmUpAudio();
+
+      if (!startDesktopCoverStage(variant, direction, true)) return;
+      deskDragState = {
+        startX: cx,
+        moved: false,
+        variant,
+        direction,
+        lastT: direction === 'forward' ? 0 : 1,
+        lastMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+      };
+      window.addEventListener('mousemove', onDesktopCoverMove, { passive: true });
+      window.addEventListener('mouseup', onDesktopCoverEnd);
+      window.addEventListener('touchmove', onDesktopCoverMove, { passive: true });
+      window.addEventListener('touchend', onDesktopCoverEnd);
+    };
+
+    if (!dims.isMobileLayout) {
+      hostEl.addEventListener('mousedown', onDesktopCoverDown, true);
+      hostEl.addEventListener('touchstart', onDesktopCoverDown, { capture: true, passive: false });
+    }
+
+    // Suppress soft paper corner-curl hover preview on rigid Front & Back hardcovers
+    if (fc && typeof fc.showCorner === 'function') {
+      const origShowCorner = fc.showCorner.bind(fc);
+      fc.showCorner = function (globalPos: { x: number; y: number }) {
+        const lastIdx = pageElements.length - 1;
+        const cur = currentPageIndexRef.current;
+        const isPortrait = this.render?.getOrientation?.() === 'portrait';
+        const rect = this.render?.getRect?.();
+        const midX = (rect?.left || 0) + (rect?.pageWidth || dims.pageW);
+
+        const suppress =
+          deskCover.active ||
+          lastClose.active ||
+          (isPortrait
+            ? cur === 0 || (lastIdx >= 1 && cur >= lastIdx)
+            : (cur === 0 && pageElements.length >= 3) ||
+              (cur >= lastIdx && pageElements.length >= 4) ||
+              ((cur === 1 || cur === 2) && pageElements.length >= 3 && globalPos.x < midX) ||
+              (cur >= lastIdx - 2 &&
+                cur < lastIdx &&
+                pageElements.length >= 4 &&
+                globalPos.x >= midX));
+
+        if (suppress) {
+          if (this.calc) {
+            this.reset?.();
+            this.render?.setFlippingPage?.(null);
+            this.render?.setBottomPage?.(null);
+            this.render?.clearShadow?.();
+            this.render?.drawFrame?.();
+          }
+          return;
+        }
+        origShowCorner(globalPos);
+      };
+    }
+
+    const onFirstInteract = () => {
+      warmUpAudio();
+    };
+    window.addEventListener('pointerdown', onFirstInteract, { once: true, passive: true });
+    window.addEventListener('keydown', onFirstInteract, { once: true, passive: true });
 
     pageFlipRef.current = pf;
 
     return () => {
+      window.removeEventListener('pointerdown', onFirstInteract);
+      window.removeEventListener('keydown', onFirstInteract);
+      window.removeEventListener('mousemove', trackFoldDir);
+      window.removeEventListener('touchmove', trackFoldDir);
+      window.removeEventListener('mousemove', onDesktopCoverMove);
+      window.removeEventListener('mouseup', onDesktopCoverEnd);
+      window.removeEventListener('touchmove', onDesktopCoverMove);
+      window.removeEventListener('touchend', onDesktopCoverEnd);
+      if (!dims.isMobileLayout) {
+        hostEl.removeEventListener('mousedown', onDesktopCoverDown, true);
+        hostEl.removeEventListener('touchstart', onDesktopCoverDown, true);
+      }
+      detachPageActions?.();
       stopBackCurlCleanup();
-      cleanupBookRotate();
+      cleanupLastClose();
+      cleanupDesktopCover3D();
       backCurlCtrlRef.current = null;
+      desktopCoverCtrlRef.current = null;
       try {
         pf.destroy();
       } catch {
@@ -1673,7 +2667,15 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
   }, [dims.pageW, dims.pageH, dims.isMobileLayout, pages.length, book.id, book.themeId]);
 
   // Live DOM synchronization when user edits page text/blocks/images in Studio without changing page count
+  const lastSyncedSignatureRef = useRef<{ bookRef: BookProject; scale: number; len: number } | null>(null);
   useEffect(() => {
+    const prev = lastSyncedSignatureRef.current;
+    lastSyncedSignatureRef.current = { bookRef: book, scale: dims.pageScale, len: pages.length };
+    // Skip redundant megabyte base64 innerHTML diff immediately after initial mount or engine rebuild
+    if (!prev || prev.len !== pages.length || (prev.bookRef === book && prev.scale === dims.pageScale)) {
+      return;
+    }
+
     const hostEl = mountRef.current;
     const templateEl = pagesTemplateRef.current;
     if (!hostEl || !templateEl) return;
@@ -1999,6 +3001,114 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
     currentPageIndex >= totalPages - 1 &&
     !isFlipping;
 
+  const pagesTemplateNodes = useMemo(
+    () =>
+      pages.map((page, idx) => {
+        const isFrontCover = page?.template === 'cover-front';
+        const isBackCover = page?.template === 'cover-back';
+        const isCover = isFrontCover || isBackCover;
+        const isLeftSpreadPage = !dims.isMobileLayout && idx > 0 && idx % 2 === 1;
+
+        return (
+          <div
+            key={page?.id || `page-${idx}`}
+            data-page-idx={idx}
+            data-density="soft"
+            className="flip-page-template-item relative overflow-hidden select-none"
+            style={{
+              width: `${dims.pageW}px`,
+              height: `${dims.pageH}px`,
+            }}
+          >
+            <div
+              className={`flip-page-surface w-full h-full relative overflow-hidden select-none ${
+                isFrontCover
+                  ? 'cover-front is-cover'
+                  : isBackCover
+                  ? 'cover-back-outer is-cover'
+                  : ''
+              }`}
+              style={{
+                width: '100%',
+                height: '100%',
+                backgroundColor: isCover ? undefined : theme.pageBg || '#ffffff',
+                background: isCover ? theme.bgGradient : theme.pageBg || '#ffffff',
+                color: isCover ? theme.textColor || '#ffffff' : theme.pageTextColor,
+                borderTop: isCover
+                  ? `2px solid ${theme.borderColor || 'rgba(201,168,78,0.4)'}`
+                  : '1px solid rgba(0, 0, 0, 0.05)',
+                borderBottom: isCover
+                  ? `2px solid ${theme.borderColor || 'rgba(201,168,78,0.4)'}`
+                  : '1px solid rgba(0, 0, 0, 0.05)',
+                borderLeft: isCover
+                  ? `2px solid ${theme.borderColor || 'rgba(201,168,78,0.4)'}`
+                  : !dims.isMobileLayout && !isLeftSpreadPage
+                  ? 'none'
+                  : '1px solid rgba(0, 0, 0, 0.05)',
+                borderRight: isCover
+                  ? `2px solid ${theme.borderColor || 'rgba(201,168,78,0.4)'}`
+                  : !dims.isMobileLayout && isLeftSpreadPage
+                  ? 'none'
+                  : '1px solid rgba(0, 0, 0, 0.05)',
+                borderRadius: dims.isMobileLayout
+                  ? '2px'
+                  : isFrontCover
+                  ? '0 2px 2px 0'
+                  : isBackCover
+                  ? '2px 0 0 2px'
+                  : isLeftSpreadPage
+                  ? '2px 0 0 2px'
+                  : '0 2px 2px 0',
+                boxShadow: isCover
+                  ? 'inset 0 0 35px rgba(0, 0, 0, 0.45)'
+                  : dims.isMobileLayout
+                  ? 'inset 0 0 18px rgba(0, 0, 0, 0.03)'
+                  : isLeftSpreadPage
+                  ? 'inset -18px 0 24px -10px rgba(0, 0, 0, 0.1)'
+                  : 'inset 18px 0 24px -10px rgba(0, 0, 0, 0.1)',
+              }}
+            >
+              <div
+                className="a4-page-canvas"
+                style={{
+                  width: `${BASE_A4_WIDTH}px`,
+                  height: `${BASE_A4_HEIGHT}px`,
+                  transform: `scale(${dims.pageScale})`,
+                  transformOrigin: 'top left',
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  overflow: 'hidden',
+                }}
+              >
+                <PageRenderer
+                  page={page}
+                  theme={theme}
+                  bookTitle={book.title}
+                  bookAuthor={book.author}
+                  pageNumber={idx + 1}
+                  coverImageUrl={book.coverImageUrl}
+                  onNavigateToPage={handleStableNavigateToPage}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      }),
+    [
+      pages,
+      theme,
+      book.title,
+      book.author,
+      book.coverImageUrl,
+      dims.pageW,
+      dims.pageH,
+      dims.pageScale,
+      dims.isMobileLayout,
+      handleStableNavigateToPage,
+    ]
+  );
+
   return (
     <div ref={placeholderRef} className="w-full h-full relative overflow-hidden">
       <div
@@ -2026,87 +3136,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
       >
       {/* Hidden JSX Page Template Container (Cloned cleanly into StPageFlip without React 19 flushSync errors) */}
       <div ref={pagesTemplateRef} className="hidden" aria-hidden="true">
-        {pages.map((page, idx) => {
-          const isFrontCover = page?.template === 'cover-front';
-          const isBackCover = page?.template === 'cover-back';
-          const isCover = isFrontCover || isBackCover;
-          const isLeftSpreadPage = !dims.isMobileLayout && idx > 0 && idx % 2 === 1;
-
-          return (
-            <div
-              key={page?.id || `page-${idx}`}
-              data-page-idx={idx}
-              data-density="soft"
-              className="flip-page-template-item relative overflow-hidden select-none"
-              style={{
-                width: `${dims.pageW}px`,
-                height: `${dims.pageH}px`,
-              }}
-            >
-              <div
-                className={`flip-page-surface w-full h-full relative overflow-hidden select-none ${
-                  isFrontCover
-                    ? 'cover-front is-cover'
-                    : isBackCover
-                    ? 'cover-back-outer is-cover'
-                    : ''
-                }`}
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  backgroundColor: isCover ? undefined : theme.pageBg || '#ffffff',
-                  background: isCover ? theme.bgGradient : theme.pageBg || '#ffffff',
-                  color: isCover ? theme.textColor || '#ffffff' : theme.pageTextColor,
-                  border: isCover
-                    ? `2px solid ${theme.borderColor || 'rgba(201,168,78,0.4)'}`
-                    : '1px solid rgba(0, 0, 0, 0.05)',
-                  borderRadius: dims.isMobileLayout
-                    ? '8px'
-                    : isFrontCover
-                    ? '0 6px 6px 0'
-                    : isBackCover
-                    ? '6px 0 0 6px'
-                    : isLeftSpreadPage
-                    ? '6px 0 0 6px'
-                    : '0 6px 6px 0',
-                  boxShadow: isCover
-                    ? 'inset 0 0 35px rgba(0, 0, 0, 0.45)'
-                    : dims.isMobileLayout
-                    ? 'inset 0 0 18px rgba(0, 0, 0, 0.03)'
-                    : isLeftSpreadPage
-                    ? 'inset -16px 0 22px -10px rgba(0, 0, 0, 0.08)'
-                    : 'inset 16px 0 22px -10px rgba(0, 0, 0, 0.08)',
-                }}
-              >
-                <div
-                  className="a4-page-canvas"
-                  style={{
-                    width: `${BASE_A4_WIDTH}px`,
-                    height: `${BASE_A4_HEIGHT}px`,
-                    transform: `scale(${dims.pageScale})`,
-                    transformOrigin: 'top left',
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    overflow: 'hidden',
-                  }}
-                >
-                  <PageRenderer
-                    page={page}
-                    theme={theme}
-                    bookTitle={book.title}
-                    bookAuthor={book.author}
-                    pageNumber={idx + 1}
-                    coverImageUrl={book.coverImageUrl}
-                    onNavigateToPage={(num) => {
-                      goToPageIndex(Math.max(0, num - 1));
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          );
-        })}
+        {pagesTemplateNodes}
       </div>
 
       {/* Custom Brand Logo / Link Badge (Top-Left) */}
@@ -2206,6 +3236,16 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
             </button>
           )}
 
+          {/* Clickable Book Index Button */}
+          <button
+            type="button"
+            className={`float-icon-btn ${isIndexOpen ? 'bg-slate-900! text-white!' : ''}`}
+            title="Open Book Index"
+            onClick={() => setIsIndexOpen((v) => !v)}
+          >
+            <List className="w-4 h-4" />
+          </button>
+
           {/* Fullscreen Reader Mode */}
           {onOpenReader && (
             <button
@@ -2275,10 +3315,7 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
             </>
           )}
 
-          {/* Center Spine Shadow (hidden during active page flip so it never overlaps the turning leaf) */}
-          {!dims.isMobileLayout && !isCoverClosed && !isBackClosed && !isFlipping && (
-            <div className="book-spine-shadow" />
-          )}
+          {/* Center Spine Shadow is mounted directly inside .stf__block at z-index 4 so it stays visible underneath turning leaves */}
 
           {/* StPageFlip Mount Container */}
           <div
@@ -2290,22 +3327,25 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
             }}
           />
 
-          {/* Mobile Portrait Spine Crease (Left on Front/Inside Pages, Right when rotated onto Back Cover) */}
-          {dims.isMobileLayout && (
-            <div
-              className={`absolute inset-y-0 w-3.5 pointer-events-none z-[45] ${
-                currentPageIndex === totalPages - 1 && pages[totalPages - 1]?.template === 'cover-back'
-                  ? 'right-0'
-                  : 'left-0'
-              }`}
-              style={{
-                background:
-                  currentPageIndex === totalPages - 1 && pages[totalPages - 1]?.template === 'cover-back'
+          {/* Mobile Portrait Spine Crease (left on normal pages, right on closed Back Cover to match 3D hinge) */}
+          {dims.isMobileLayout && (() => {
+            const onBackCover =
+              totalPages > 1 &&
+              currentPageIndex >= totalPages - 1 &&
+              pages[currentPageIndex]?.template === 'cover-back';
+            return (
+              <div
+                className={`mobile-spine-overlay absolute inset-y-0 ${
+                  onBackCover ? 'right-0' : 'left-0'
+                } w-3.5 pointer-events-none z-[45]`}
+                style={{
+                  background: onBackCover
                     ? 'linear-gradient(to left, rgba(15, 23, 42, 0.2) 0%, rgba(255, 255, 255, 0.14) 38%, rgba(0, 0, 0, 0) 100%)'
                     : 'linear-gradient(to right, rgba(15, 23, 42, 0.14) 0%, rgba(255, 255, 255, 0.18) 38%, rgba(0, 0, 0, 0) 100%)',
-              }}
-            />
-          )}
+                }}
+              />
+            );
+          })()}
         </div>
       </div>
 
@@ -2370,7 +3410,10 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
             id="btn-next-corner"
             title="Next Page (Right Arrow)"
             onClick={flipNext}
-            disabled={currentPageIndex >= totalPages - 1}
+            disabled={
+              currentPageIndex >= totalPages - 1 &&
+              (!dims.isMobileLayout || pages[totalPages - 1]?.template === 'cover-back')
+            }
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
               <polyline points="15 14 20 9 15 4" />
@@ -2378,6 +3421,128 @@ export const FlipbookPreview: React.FC<FlipbookPreviewProps> = ({
             </svg>
           </button>
         </>
+      )}
+      {/* Clean Flutter-Style Clickable Index Sheet */}
+      {isIndexOpen && (
+        <div
+          className="absolute inset-0 z-[110] flex justify-end bg-black/20 backdrop-blur-[1px]"
+          onClick={() => setIsIndexOpen(false)}
+        >
+          <div
+            className="w-72 max-w-[85vw] h-full bg-white/95 backdrop-blur-md shadow-2xl border-l border-slate-200/80 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                  Index
+                </div>
+                <div className="text-xs font-bold text-slate-900 truncate">
+                  {book.title}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsIndexOpen(false)}
+                className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500 hover:text-slate-900 cursor-pointer"
+                title="Close Index"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto py-2 px-2 space-y-0.5">
+              {(() => {
+                const items: { id: string; label: string; meta: string; page: number }[] = [];
+                // Pull explicit clickable index entries from table-of-contents or editorialLinks
+                for (const p of book.pages || []) {
+                  if (p.template === 'table-of-contents' && p.bulletItems?.length) {
+                    p.bulletItems.forEach((bi, idx) => {
+                      const m = String(bi.description || '').match(/\d+/);
+                      const tp = bi.targetPage && bi.targetPage > 0 ? bi.targetPage : m ? parseInt(m[0], 10) : idx + 2;
+                      items.push({
+                        id: bi.id || `toc-${idx}`,
+                        label: bi.title || `Chapter ${idx + 1}`,
+                        meta: String(tp).padStart(2, '0'),
+                        page: Math.max(1, Math.min(totalPages, tp)),
+                      });
+                    });
+                    break;
+                  }
+                }
+                if (items.length === 0) {
+                  for (const p of book.pages || []) {
+                    const pageLinks = (p.editorialLinks || []).filter((lk) => !lk.href && lk.targetPage);
+                    if (pageLinks.length >= 2) {
+                      pageLinks.forEach((lk, idx) => {
+                        const tp = lk.targetPage || idx + 2;
+                        items.push({
+                          id: lk.id || `el-${idx}`,
+                          label: lk.label,
+                          meta: lk.meta || String(tp).padStart(2, '0'),
+                          page: Math.max(1, Math.min(totalPages, tp)),
+                        });
+                      });
+                      break;
+                    }
+                  }
+                }
+                if (items.length === 0) {
+                  (book.pages || []).forEach((p, idx) => {
+                    const label =
+                      idx === 0
+                        ? 'Front Cover'
+                        : idx === totalPages - 1 && p.template === 'cover-back'
+                        ? 'Back Cover'
+                        : p.title || p.chapterNumber || p.headerTag || `Page ${idx + 1}`;
+                    items.push({
+                      id: p.id || `pg-${idx}`,
+                      label,
+                      meta: String(idx + 1).padStart(2, '0'),
+                      page: idx + 1,
+                    });
+                  });
+                }
+                return items.map((entry) => {
+                  const isCurrent = currentPageIndex === entry.page - 1;
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => {
+                        goToPageIndex(entry.page - 1);
+                        setIsIndexOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
+                        isCurrent
+                          ? 'bg-slate-900 text-white'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="text-xs font-medium truncate">{entry.label}</span>
+                      <span
+                        className={`text-[10px] font-mono font-bold tabular-nums shrink-0 ${
+                          isCurrent ? 'text-white/75' : 'text-slate-400'
+                        }`}
+                      >
+                        {entry.meta}
+                      </span>
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+      {actionToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 text-xs font-medium tracking-wide bg-neutral-900/95 text-[#f3efe6] border border-[#c9ae72]/40 shadow-lg pointer-events-none whitespace-nowrap"
+          style={{ borderRadius: '2px' }}
+        >
+          {actionToast}
+        </div>
       )}
       </div>
     </div>

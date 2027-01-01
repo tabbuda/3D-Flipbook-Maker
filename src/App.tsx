@@ -7,6 +7,7 @@ import { FlipbookPreview } from './components/FlipbookPreview';
 import { Header, MobileBottomNav } from './components/Header';
 import { HomePage } from './components/HomePage';
 import { TemplateGallery } from './components/TemplateGallery';
+import { BrochureSection } from './components/BrochureSection';
 import { MyBookshelf } from './components/MyBookshelf';
 import { PricingPage } from './components/PricingPage';
 import { LiveTemplatePreviewModal } from './components/LiveTemplatePreviewModal';
@@ -150,6 +151,10 @@ export default function App() {
       setActiveNavView('templates');
       return;
     }
+    if (viewParam === 'brochure') {
+      setActiveNavView('brochure');
+      return;
+    }
     if (viewParam === 'studio') {
       setActiveNavView('studio');
       return;
@@ -202,6 +207,10 @@ export default function App() {
       pageTitle = 'Interactive 3D Flipbook Templates | Magazines, Menus & Catalogs — FlipApp 3D';
       pageDesc =
         'Browse ready-to-publish 3D flipbook templates including luxury magazines, fine-dining QR menus, product lookbooks, investor pitch decks, and storybooks.';
+    } else if (activeNavView === 'brochure') {
+      pageTitle = '3D Foldable Brochure Maker | Tri-Fold, Z-Fold, Gate & Accordion — FlipApp 3D';
+      pageDesc =
+        'Create interactive 3D foldable brochures across all 11 print fold types including Tri-Fold, Z-Fold, Open Gate, Closed Gate, Barrel, and Accordion folds.';
     } else if (activeNavView === 'studio') {
       pageTitle = `${book.title || 'Untitled Book'} — 3D Flipbook Studio Editor | FlipApp 3D`;
       pageDesc =
@@ -283,19 +292,12 @@ export default function App() {
     }
   };
 
-  // Load a template into the studio (respects 1 free book / month rule)
+  // Load a template into the studio (always accessible to browse & edit)
   const handleSelectTemplate = (selectedProject: BookProject) => {
-    const createCheck = canCreateBook();
-    if (!createCheck.allowed) {
-      setIsLicenseModalOpen(true);
-      return;
-    }
-
     const cloned: BookProject = {
       ...JSON.parse(JSON.stringify(selectedProject)),
       id: `book-${Date.now()}`,
     };
-    recordBookCreated();
     resetBookProject(cloned);
     saveActiveBook(cloned);
     setLibraryCount(getLibrary().length);
@@ -477,7 +479,6 @@ export default function App() {
 
   const handleDeletePage = (index: number) => {
     if (book.pages.length <= 2) {
-      alert('A flipbook must have at least 2 pages.');
       return;
     }
     setBook((prev) => {
@@ -552,6 +553,12 @@ export default function App() {
         </div>
       )}
 
+      {activeNavView === 'brochure' && (
+        <div className="flex-1 overflow-hidden">
+          <BrochureSection />
+        </div>
+      )}
+
       {activeNavView === 'bookshelf' && (
         <div className="flex-1 overflow-hidden">
           <MyBookshelf
@@ -574,29 +581,29 @@ export default function App() {
       )}
 
       {activeNavView === 'studio' && (
-        <div className="flex-1 flex flex-col overflow-hidden relative bg-[#F1F5F9] pb-16 md:pb-0">
-          {/* Mobile Edit / 3D Book Toggle Bar */}
-          <div className="lg:hidden px-3 py-2 bg-white border-b border-slate-200/80 flex items-center justify-center shrink-0">
-            <div className="grid grid-cols-2 w-full max-w-xs bg-slate-100 p-0.5 rounded-xl">
+        <div className="flex-1 flex flex-col overflow-hidden relative bg-[#F4F6F9] pb-16 md:pb-0">
+          {/* Mobile Edit / 3D Preview Segmented Bar */}
+          <div className="lg:hidden px-4 py-2 bg-white border-b border-slate-200/70 flex items-center justify-center shrink-0">
+            <div className="grid grid-cols-2 w-full max-w-xs bg-slate-100 p-1 rounded-xl gap-1">
               <button
                 type="button"
                 onClick={() => setMobileViewTab('editor')}
-                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 min-h-[36px] rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   mobileViewTab === 'editor'
                     ? 'bg-white text-slate-950 shadow-xs'
-                    : 'text-slate-600'
+                    : 'text-slate-500'
                 }`}
               >
                 <PenTool className="w-3.5 h-3.5" />
-                <span>Edit ({activePageIndex + 1}/{book.pages.length})</span>
+                <span className="tabular-nums">Edit · {activePageIndex + 1}/{book.pages.length}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setMobileViewTab('preview')}
-                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 min-h-[36px] rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   mobileViewTab === 'preview'
-                    ? 'bg-white text-emerald-800 shadow-xs'
-                    : 'text-slate-600'
+                    ? 'bg-white text-emerald-700 shadow-xs'
+                    : 'text-slate-500'
                 }`}
               >
                 <BookIcon className="w-3.5 h-3.5" />
@@ -606,10 +613,10 @@ export default function App() {
           </div>
 
           <div className="flex-1 flex overflow-hidden relative">
-            {/* Compact Flutter-Style Inspector Sidebar */}
+            {/* Clean Flutter-Style Inspector Rail */}
             <aside
               className={`
-                w-full lg:w-[340px] xl:w-[360px] shrink-0 h-full z-20 transition-all duration-200
+                w-full lg:w-[324px] xl:w-[344px] shrink-0 h-full z-20 transition-all duration-200
                 ${mobileViewTab === 'editor' ? 'block' : 'hidden lg:block'}
               `}
             >

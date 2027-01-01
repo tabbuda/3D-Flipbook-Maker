@@ -11,6 +11,7 @@ import { createDefaultBlock } from '../constants/blockDefinitions';
 import { BlockEditorCard } from './BlockEditorCard';
 import { AddComponentModal } from './AddComponentModal';
 import { ImageInputControl } from './ImageInputControl';
+import { EditorialLinksActionsEditor } from './EditorialLinksActionsEditor';
 import {
   BookOpen,
   Palette,
@@ -42,6 +43,7 @@ import {
   Redo2,
   AlertTriangle,
   Crown,
+  ChevronDown,
 } from 'lucide-react';
 import { exportBookToPdf } from '../utils/exportPdf';
 import { canExportHtml, recordExportHtml, getLicenseInfo } from '../utils/licenseManager';
@@ -78,6 +80,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
   const [showTemplatePicker, setShowTemplatePicker] = useState<boolean>(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [pdfProgressText, setPdfProgressText] = useState<string>('');
+  const [showBranding, setShowBranding] = useState<boolean>(false);
 
   const activePage = book.pages[activePageIndex] || book.pages[0];
 
@@ -259,10 +262,40 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
     setShowTemplatePicker(false);
   };
 
+  // Add auto-populated clickable Index (Table of Contents) page
+  const handleAddIndexPage = () => {
+    const bulletItems = book.pages
+      .map((p, idx) => ({ p, idx }))
+      .filter(({ p, idx }) => idx > 0 && p.template !== 'cover-back' && p.template !== 'table-of-contents')
+      .map(({ p, idx }) => ({
+        id: `toc-${p.id || idx}-${Date.now()}`,
+        title: p.title || p.chapterNumber || p.headerTag || `Page ${idx + 1}`,
+        description: `p. ${String(idx + 2).padStart(2, '0')}`,
+        targetPage: idx + 2,
+      }));
+
+    const indexPage: PageContent = {
+      id: `p-index-${Date.now()}`,
+      template: 'table-of-contents',
+      headerTag: 'INDEX',
+      title: 'Index',
+      bulletItems,
+    };
+
+    setBook((prev) => {
+      const insertAt = Math.min(1, prev.pages.length);
+      const newPages = [...prev.pages];
+      newPages.splice(insertAt, 0, indexPage);
+      return { ...prev, pages: newPages };
+    });
+
+    setActivePageIndex(1);
+    setActiveTab('editor');
+  };
+
   // Delete page
   const handleDeletePage = (index: number) => {
     if (book.pages.length <= 2) {
-      alert('A flipbook must contain at least 2 pages.');
       return;
     }
     setBook((prev) => {
@@ -437,135 +470,103 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
   return (
     <div className="w-full h-full flex flex-col bg-white border-r border-slate-200/80 text-slate-800 overflow-hidden select-none">
       {/* Studio Sidebar Header */}
-      <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-[#F8FAFC] gap-2">
+      <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-white gap-2">
         <div className="min-w-0">
-          <h2 className="text-xs sm:text-sm font-bold text-slate-950 leading-tight truncate">
+          <h2 className="text-sm font-semibold text-slate-900 leading-tight truncate">
             {book.title || 'Untitled Book'}
           </h2>
           <p className="text-[11px] text-slate-500 truncate tabular-nums">
-            {book.pages.length} Pages · Page {activePageIndex + 1}
+            {book.pages.length} pages · Page {activePageIndex + 1}
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Undo & Redo Controls */}
-          {onUndo && (
-            <div className="flex items-center bg-white border border-slate-200 rounded-lg p-0.5 shadow-2xs">
-              <button
-                type="button"
-                onClick={onUndo}
-                disabled={!canUndo}
-                title="Undo (Ctrl+Z)"
-                className="p-1.5 rounded-md text-slate-600 hover:text-slate-950 hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-              >
-                <Undo2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onRedo}
-                disabled={!canRedo}
-                title="Redo (Ctrl+Y)"
-                className="p-1.5 rounded-md text-slate-600 hover:text-slate-950 hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-              >
-                <Redo2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          <button
-            onClick={onExportHtml}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>HTML</span>
-          </button>
-        </div>
+        {/* Undo & Redo Controls */}
+        {onUndo && (
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              title="Undo (Ctrl+Z)"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 hover:text-slate-950 hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              title="Redo (Ctrl+Y)"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 hover:text-slate-950 hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="grid grid-cols-4 border-b border-slate-200 bg-slate-100/80 p-1 gap-1">
-        <button
-          onClick={() => setActiveTab('editor')}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-            activeTab === 'editor'
-              ? 'bg-slate-950 text-white shadow-2xs'
-              : 'text-slate-600 hover:text-slate-950'
-          }`}
-        >
-          <Type className="w-3.5 h-3.5" />
-          <span>Content</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('pages')}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-            activeTab === 'pages'
-              ? 'bg-slate-950 text-white shadow-2xs'
-              : 'text-slate-600 hover:text-slate-950'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          <span>Pages ({book.pages.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('theme')}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-            activeTab === 'theme'
-              ? 'bg-slate-950 text-white shadow-2xs'
-              : 'text-slate-600 hover:text-slate-950'
-          }`}
-        >
-          <Palette className="w-3.5 h-3.5" />
-          <span>Style</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('export')}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-            activeTab === 'export'
-              ? 'bg-slate-950 text-white shadow-2xs'
-              : 'text-slate-600 hover:text-slate-950'
-          }`}
-        >
-          <FileCode className="w-3.5 h-3.5" />
-          <span>Export</span>
-        </button>
+      {/* Flutter Underline TabBar */}
+      <div className="grid grid-cols-4 bg-white border-b border-slate-200/70 px-2">
+        {(
+          [
+            { id: 'editor', label: 'Content', icon: Type },
+            { id: 'pages', label: 'Pages', icon: Layers },
+            { id: 'theme', label: 'Style', icon: Palette },
+            { id: 'export', label: 'Export', icon: FileCode },
+          ] as const
+        ).map(({ id, label, icon: Icon }) => {
+          const isActive = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`relative flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer min-h-[44px] ${
+                isActive ? 'text-emerald-700' : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{label}</span>
+              {isActive && (
+                <span className="absolute bottom-0 left-3 right-3 h-[2px] rounded-full bg-emerald-600" />
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* Main Tab Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3.5">
         {/* ========================================================
-            TAB 1: EDIT PAGE (The requested component-driven editor)
+            TAB 1: EDIT PAGE
            ======================================================== */}
         {activeTab === 'editor' && (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             {/* Page Navigation & Leaf Selector Bar */}
-            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-              <div className="flex items-center justify-between gap-1.5">
+            <div className="p-2 bg-slate-50/90 rounded-2xl space-y-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setActivePageIndex(Math.max(0, activePageIndex - 1))}
                   disabled={activePageIndex === 0}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 disabled:pointer-events-none transition-all shadow-xs cursor-pointer"
-                  title="Previous Page"
+                  className="w-9 h-9 rounded-xl flex items-center justify-center bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none transition-colors shrink-0 cursor-pointer"
+                  title="Previous page"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Prev</span>
+                  <ArrowLeft className="w-4 h-4" />
                 </button>
 
                 <select
                   value={activePageIndex}
                   onChange={(e) => setActivePageIndex(Number(e.target.value))}
-                  className="text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 flex-1 max-w-[210px] truncate shadow-xs focus:ring-1 focus:ring-emerald-500 cursor-pointer"
+                  className="h-9 text-xs font-semibold text-slate-900 bg-white rounded-xl px-3 flex-1 min-w-0 truncate focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
                 >
                   {book.pages.map((p, idx) => {
                     const label =
                       idx === 0
-                        ? 'Cover (Front)'
+                        ? 'Front Cover'
                         : idx === book.pages.length - 1
-                        ? 'Cover (Back)'
-                        : `Leaf ${idx + 1}: ${
+                        ? 'Back Cover'
+                        : `Page ${idx + 1}: ${
                             p.title ||
                             (p.blocks && p.blocks[0]?.title) ||
                             TEMPLATE_DESCRIPTIONS[p.template]?.label ||
@@ -585,42 +586,40 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                     setActivePageIndex(Math.min(book.pages.length - 1, activePageIndex + 1))
                   }
                   disabled={activePageIndex >= book.pages.length - 1}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 disabled:pointer-events-none transition-all shadow-xs cursor-pointer"
-                  title="Next Page"
+                  className="w-9 h-9 rounded-xl flex items-center justify-center bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none transition-colors shrink-0 cursor-pointer"
+                  title="Next page"
                 >
-                  <span className="hidden sm:inline">Next</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* Status Header & Controls */}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-200 text-xs">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[11px] font-mono text-slate-500">
+              {/* Clean Unboxed Metadata Line */}
+              <div className="flex items-center justify-between px-1.5 text-[11px] text-slate-500">
+                <div className="flex items-center gap-1.5 flex-wrap tabular-nums">
+                  <span className="font-medium text-slate-600">
                     {isCoverFront
-                      ? 'Front Cover'
+                      ? 'Front cover'
                       : isCoverBack
-                      ? 'Back Cover'
-                      : `Page ${activePageIndex + 1}`}
-                  </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
-                    {currentBlocks.length === 0
-                      ? 'Blank Page'
+                      ? 'Back cover'
+                      : activePage.template === 'editorial-minimal'
+                      ? 'Editorial page'
+                      : activePage.template === 'ultra-magazine'
+                      ? 'Magazine spread'
+                      : activePage.template === 'table-of-contents'
+                      ? 'Clickable index'
+                      : currentBlocks.length === 0
+                      ? 'Blank page'
                       : `${currentBlocks.length} ${
-                          currentBlocks.length === 1 ? 'Component' : 'Components'
+                          currentBlocks.length === 1 ? 'block' : 'blocks'
                         }`}
                   </span>
                   {!isCoverFront && !isCoverBack && currentBlocks.length > 0 && (
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold border ${
-                        isPageOverflowing
-                          ? 'bg-amber-100 border-amber-300 text-amber-900'
-                          : 'bg-slate-100 border-slate-200 text-slate-600'
-                      }`}
-                      title="Estimated vertical page space used"
-                    >
-                      {pageCapacityPercent}% Full
-                    </span>
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className={isPageOverflowing ? 'font-semibold text-amber-700' : ''}>
+                        {pageCapacityPercent}% full
+                      </span>
+                    </>
                   )}
                 </div>
 
@@ -628,11 +627,11 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                   <button
                     type="button"
                     onClick={handleClearPageToBlank}
-                    className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-red-600 transition-colors cursor-pointer"
-                    title="Clear all components on this page"
+                    className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
+                    title="Clear all blocks on this page"
                   >
                     <Eraser className="w-3.5 h-3.5" />
-                    <span>Clear to Blank</span>
+                    <span>Clear</span>
                   </button>
                 )}
               </div>
@@ -663,120 +662,119 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
 
             {/* FRONT COVER SPECIAL FIELDS */}
             {isCoverFront ? (
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 shadow-xs">
-                <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 uppercase tracking-wider">
-                  <BookOpen className="w-4 h-4" />
-                  <span>Hardcover Front Customizer</span>
+              <div className="p-3.5 rounded-2xl bg-slate-50/90 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                  <BookOpen className="w-4 h-4 text-emerald-600" />
+                  <span>Front cover</span>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Book Title
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Book title
                   </label>
                   <input
                     type="text"
                     value={activePage.title || book.title}
                     onChange={(e) => updateActivePage({ title: e.target.value })}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-bold text-sm focus:outline-none focus:border-emerald-500 shadow-xs"
+                    className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-slate-900 font-semibold text-sm focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Book Subtitle
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Subtitle
                   </label>
                   <input
                     type="text"
                     value={activePage.subtitle || book.subtitle}
                     onChange={(e) => updateActivePage({ subtitle: e.target.value })}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 text-xs focus:outline-none focus:border-emerald-500 shadow-xs"
+                    className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-slate-800 text-xs focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Author / Creator Name
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Author or creator
                   </label>
                   <input
                     type="text"
                     value={activePage.authorName || book.author}
                     onChange={(e) => updateActivePage({ authorName: e.target.value })}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 text-xs focus:outline-none focus:border-emerald-500 shadow-xs"
+                    className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-slate-800 text-xs focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Top Edition Tag
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Edition label
                   </label>
                   <input
                     type="text"
                     value={activePage.headerTag || 'COLLECTOR’S FIRST EDITION'}
                     onChange={(e) => updateActivePage({ headerTag: e.target.value })}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-700 text-xs uppercase tracking-wider focus:outline-none focus:border-emerald-500 shadow-xs"
+                    className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-slate-700 text-xs focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
-                <div className="pt-2 border-t border-slate-200">
+                <div className="pt-2 border-t border-slate-200/70">
                   <ImageInputControl
                     value={activePage.imageUrl || activePage.coverImageUrl || book.coverImageUrl || ''}
                     onChange={(val) => {
                       updateActivePage({ imageUrl: val, coverImageUrl: val });
                     }}
-                    label="Custom Cover Artwork / Photo (Optional)"
-                    placeholder="https://... or upload custom cover image"
-                    helperText="Upload a full cover artwork image or illustration directly from your device (stored as Base64)."
+                    label="Cover artwork"
+                    placeholder="https://... or upload image"
                   />
                 </div>
               </div>
             ) : isCoverBack ? (
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 shadow-xs">
-                <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 uppercase tracking-wider">
-                  <BookOpen className="w-4 h-4" />
-                  <span>Hardcover Back Customizer</span>
+              <div className="p-3.5 rounded-2xl bg-slate-50/90 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                  <BookOpen className="w-4 h-4 text-emerald-600" />
+                  <span>Back cover</span>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Synopsis / Acclaim Statement
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Synopsis
                   </label>
                   <textarea
                     rows={3}
                     value={activePage.paragraph1 || ''}
                     onChange={(e) => updateActivePage({ paragraph1: e.target.value })}
-                    placeholder="Back cover editorial synopsis..."
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 text-xs italic focus:outline-none focus:border-emerald-500 shadow-xs"
+                    placeholder="Back cover synopsis..."
+                    className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-slate-800 text-xs italic focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Critic Endorsement
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Endorsement
                   </label>
                   <input
                     type="text"
                     value={activePage.authorName || ''}
                     onChange={(e) => updateActivePage({ authorName: e.target.value })}
-                    placeholder="— Editorial Board, Digital Arts Quarterly"
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 text-xs focus:outline-none focus:border-emerald-500 shadow-xs"
+                    placeholder="— Editorial Board"
+                    className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-slate-800 text-xs focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      ISBN Code
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      ISBN
                     </label>
                     <input
                       type="text"
                       value={activePage.isbn || ''}
                       onChange={(e) => updateActivePage({ isbn: e.target.value })}
-                      placeholder="ISBN 978-0-123456-78-9"
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 text-xs font-mono focus:outline-none focus:border-emerald-500 shadow-xs"
+                      placeholder="978-0-123456-78-9"
+                      className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-slate-800 text-xs font-mono focus:outline-none focus:border-emerald-500 transition-colors"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Publisher Imprint
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      Publisher
                     </label>
                     <input
                       type="text"
                       value={activePage.publisherName || ''}
                       onChange={(e) => updateActivePage({ publisherName: e.target.value })}
                       placeholder="Lumina Press"
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 text-xs focus:outline-none focus:border-emerald-500 shadow-xs"
+                      className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-slate-800 text-xs focus:outline-none focus:border-emerald-500 transition-colors"
                     />
                   </div>
                 </div>
@@ -785,21 +783,162 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
               /* STANDARD INSIDE PAGES - COMPONENT SYSTEM */
               <div className="space-y-3">
                 {/* Header Tag for the whole page */}
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Page Header Eyebrow Tag (Top of Leaf)
+                <div className="p-3 bg-slate-50/90 rounded-2xl">
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Page label
                   </label>
                   <input
                     type="text"
                     value={activePage.headerTag || ''}
                     onChange={(e) => updateActivePage({ headerTag: e.target.value })}
-                    placeholder="e.g. CHAPTER 01 • ESSENTIALS"
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-800 text-xs uppercase tracking-wider focus:outline-none focus:border-emerald-500 shadow-xs"
+                    placeholder="e.g. Chapter 01 · Essentials"
+                    className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-slate-800 text-xs focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
 
-                {/* BLANK STATE: When 0 components exist on page */}
-                {currentBlocks.length === 0 ? (
+                {/* SPECIAL CLEAN EDITORS: Editorial-Minimal & Clickable Index */}
+                {(activePage.template === 'editorial-minimal' ||
+                  activePage.template === 'table-of-contents') ? (
+                  <EditorialLinksActionsEditor
+                    page={activePage}
+                    allPages={book.pages}
+                    onUpdatePage={updateActivePage}
+                  />
+                ) : activePage.ultra ? (
+                  <div className="p-3.5 rounded-2xl bg-white border border-slate-200/80 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-slate-900">
+                        TheUltra Layout: {activePage.ultra.layout}
+                      </span>
+                      <span
+                        className="text-[10px] font-semibold"
+                        style={{ color: activePage.ultra.accentColor || '#119795' }}
+                      >
+                        Page {activePage.ultra.folioNumber || activePageIndex + 1}
+                      </span>
+                    </div>
+                    {activePage.ultra.headline !== undefined && (
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-semibold text-slate-500">
+                          Headline
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={activePage.ultra.headline || ''}
+                          onChange={(e) =>
+                            updateActivePage({
+                              title: e.target.value.replace(/\n/g, ' '),
+                              ultra: { ...activePage.ultra!, headline: e.target.value },
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-emerald-500 resize-none"
+                        />
+                      </div>
+                    )}
+                    {activePage.ultra.leadDeck !== undefined && (
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-semibold text-slate-500">
+                          Lead Deck
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={activePage.ultra.leadDeck || ''}
+                          onChange={(e) =>
+                            updateActivePage({
+                              ultra: { ...activePage.ultra!, leadDeck: e.target.value },
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-emerald-500 resize-none"
+                        />
+                      </div>
+                    )}
+                    {activePage.ultra.quoteText !== undefined && (
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-semibold text-slate-500">
+                          Pull Quote
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={activePage.ultra.quoteText || ''}
+                          onChange={(e) =>
+                            updateActivePage({
+                              ultra: { ...activePage.ultra!, quoteText: e.target.value },
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-emerald-500 resize-none"
+                        />
+                      </div>
+                    )}
+                    {activePage.ultra.bodyCol1 !== undefined && (
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-semibold text-slate-500">
+                          Body Copy (Column 1)
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={activePage.ultra.bodyCol1 || ''}
+                          onChange={(e) =>
+                            updateActivePage({
+                              ultra: { ...activePage.ultra!, bodyCol1: e.target.value },
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-emerald-500 resize-none"
+                        />
+                      </div>
+                    )}
+                    {activePage.ultra.imageUrl !== undefined && (
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-semibold text-slate-500">
+                          Image URL
+                        </label>
+                        <input
+                          type="text"
+                          value={activePage.ultra.imageUrl || ''}
+                          onChange={(e) =>
+                            updateActivePage({
+                              imageUrl: e.target.value,
+                              ultra: { ...activePage.ultra!, imageUrl: e.target.value },
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-semibold text-slate-500">
+                          Page Background
+                        </label>
+                        <input
+                          type="color"
+                          value={activePage.ultra.bgColor || '#fbe2ec'}
+                          onChange={(e) =>
+                            updateActivePage({
+                              ultra: { ...activePage.ultra!, bgColor: e.target.value },
+                            })
+                          }
+                          className="w-full h-8 rounded-lg border border-slate-200 cursor-pointer"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-semibold text-slate-500">
+                          Accent Color
+                        </label>
+                        <input
+                          type="color"
+                          value={activePage.ultra.accentColor || '#119795'}
+                          onChange={(e) =>
+                            updateActivePage({
+                              ultra: { ...activePage.ultra!, accentColor: e.target.value },
+                            })
+                          }
+                          className="w-full h-8 rounded-lg border border-slate-200 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ) : currentBlocks.length === 0 ? (
+                  /* BLANK STATE: When 0 components exist on page */
                   <div className="p-6 rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 text-center flex flex-col items-center justify-center space-y-4 my-3">
                     <div className="w-12 h-12 rounded-2xl bg-emerald-100 border border-emerald-300 flex items-center justify-center text-emerald-700 shadow-inner">
                       <Sparkles className="w-6 h-6" />
@@ -906,39 +1045,48 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
         )}
 
         {/* ========================================================
-            TAB 2: PAGES MANAGER (Manage & Reorder Leaves)
+            TAB 2: PAGES MANAGER (Flutter ListTile Rows)
            ======================================================== */}
         {activeTab === 'pages' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                Book Structure ({book.pages.length} Leaves)
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700 tabular-nums">
+                Pages · {book.pages.length}
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 {onOpenPdfModal && (
                   <button
                     type="button"
                     onClick={onOpenPdfModal}
-                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold transition-colors border border-rose-200 cursor-pointer"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition-colors cursor-pointer"
                     title="Import pages from PDF"
                   >
-                    <Upload className="w-3.5 h-3.5 text-rose-600" />
+                    <Upload className="w-3.5 h-3.5" />
                     <span>PDF</span>
                   </button>
                 )}
                 <button
                   type="button"
-                  onClick={() => handleAddNewPage(true)}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold transition-colors border border-emerald-300 cursor-pointer"
+                  onClick={handleAddIndexPage}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition-colors cursor-pointer"
+                  title="Add clickable index page"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>+ Blank Leaf</span>
+                  <span>Index</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddNewPage(true)}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Page</span>
                 </button>
               </div>
             </div>
 
-            {/* Pages List */}
-            <div className="space-y-1.5">
+            {/* Clean ListTile Rows */}
+            <div className="rounded-2xl bg-slate-50/70 divide-y divide-slate-200/60 overflow-hidden">
               {book.pages.map((p, idx) => {
                 const isActive = idx === activePageIndex;
                 const isCoverF = idx === 0;
@@ -949,12 +1097,12 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                   p.title ||
                   (p.blocks && p.blocks[0]?.title) ||
                   (isCoverF
-                    ? 'Front Hardcover'
+                    ? 'Front cover'
                     : isCoverB
-                    ? 'Back Hardcover'
+                    ? 'Back cover'
                     : pageBlocksCount === 0
-                    ? 'Blank Leaf'
-                    : `Leaf ${idx + 1}`);
+                    ? 'Blank page'
+                    : `Page ${idx + 1}`);
 
                 return (
                   <div
@@ -963,59 +1111,56 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                       setActivePageIndex(idx);
                       setActiveTab('editor');
                     }}
-                    className={`flex items-center justify-between p-2.5 rounded-xl border transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-emerald-50/70 border-emerald-500 ring-1 ring-emerald-400/40 shadow-xs'
-                        : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                    className={`flex items-center justify-between px-3 py-2.5 transition-colors cursor-pointer min-h-[52px] ${
+                      isActive ? 'bg-emerald-50/90' : 'hover:bg-slate-100/70'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 overflow-hidden">
+                    <div className="flex items-center gap-3 min-w-0">
                       <span
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center text-[10px] font-bold font-mono shrink-0 ${
+                        className={`w-7 h-7 rounded-xl flex items-center justify-center text-[11px] font-semibold tabular-nums shrink-0 ${
                           isActive
                             ? 'bg-emerald-600 text-white'
-                            : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            : 'bg-white text-slate-600'
                         }`}
                       >
                         {isCoverF ? 'C' : isCoverB ? 'B' : idx + 1}
                       </span>
-                      <div className="overflow-hidden">
-                        <h4 className="text-xs font-bold text-slate-900 truncate">
+                      <div className="min-w-0">
+                        <h4
+                          className={`text-xs font-semibold truncate ${
+                            isActive ? 'text-emerald-900' : 'text-slate-900'
+                          }`}
+                        >
                           {displayTitle}
                         </h4>
-                        <span className="text-[10px] text-slate-500">
+                        <span className="text-[11px] text-slate-500">
                           {isCoverF
-                            ? 'Front Cover'
+                            ? 'Front cover'
                             : isCoverB
-                            ? 'Back Cover'
+                            ? 'Back cover'
+                            : p.template === 'editorial-minimal'
+                            ? 'Editorial page'
+                            : p.template === 'ultra-magazine'
+                            ? 'Magazine spread'
+                            : p.template === 'table-of-contents'
+                            ? 'Index page'
                             : `${pageBlocksCount} ${
-                                pageBlocksCount === 1 ? 'component' : 'components'
+                                pageBlocksCount === 1 ? 'block' : 'blocks'
                               }`}
                         </span>
                       </div>
                     </div>
 
                     <div
-                      className="flex items-center gap-1"
+                      className="flex items-center gap-0.5 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
                         type="button"
-                        onClick={() => {
-                          setActivePageIndex(idx);
-                          setActiveTab('editor');
-                        }}
-                        className="px-2 py-0.5 text-[10px] font-semibold text-emerald-700 bg-emerald-100 hover:bg-emerald-200 rounded border border-emerald-300 cursor-pointer"
-                        title="Edit Page"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => handleMovePage(idx, 'up')}
                         disabled={idx === 0}
-                        className="p-1 text-slate-400 hover:text-slate-800 disabled:opacity-20 cursor-pointer"
-                        title="Move Up"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-white disabled:opacity-20 cursor-pointer"
+                        title="Move up"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
@@ -1023,8 +1168,8 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                         type="button"
                         onClick={() => handleMovePage(idx, 'down')}
                         disabled={idx === book.pages.length - 1}
-                        className="p-1 text-slate-400 hover:text-slate-800 disabled:opacity-20 cursor-pointer"
-                        title="Move Down"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-white disabled:opacity-20 cursor-pointer"
+                        title="Move down"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
@@ -1032,8 +1177,8 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeletePage(idx)}
-                          className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                          title="Delete Page"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                          title="Delete page"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1047,175 +1192,192 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
         )}
 
         {/* ========================================================
-            TAB 3: THEME & AESTHETICS (White-Label Brand + Cover Themes)
+            TAB 3: THEME & AESTHETICS
            ======================================================== */}
         {activeTab === 'theme' && (
           <div className="space-y-4">
-            {/* Pro White-Label Custom Brand Logo & Link Card */}
-            <div className="p-3.5 rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50/70 via-white to-slate-50 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
-                  <Crown className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Custom Brand Logo &amp; Link</span>
+            {/* Collapsible Pro Custom Branding ExpansionTile */}
+            <div className="rounded-2xl bg-slate-50/90 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowBranding((prev) => !prev)}
+                className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-100/80 transition-colors cursor-pointer min-h-[52px]"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center shrink-0">
+                    <Crown className="w-4 h-4 text-amber-500" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900">Custom branding</div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {book.customBrandName ? book.customBrandName : 'Logo and website link'}
+                    </div>
+                  </div>
                 </div>
-                <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200 uppercase">
-                  WHITE-LABEL
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-600 leading-relaxed">
-                Display your own company logo, brand name, and clickable website link on the top-left of your 3D Flipbook &amp; exported HTML/PDF.
-              </p>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                    showBranding ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
 
-              {getLicenseInfo().tier === 'pro' ? (
-                <div className="space-y-2.5 pt-1">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                      Brand / Company Name
-                    </label>
-                    <input
-                      type="text"
-                      value={book.customBrandName || ''}
-                      onChange={(e) =>
-                        setBook((prev) => ({ ...prev, customBrandName: e.target.value }))
-                      }
-                      placeholder="e.g. Acme Studio"
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                      Brand Website Link (URL)
-                    </label>
-                    <input
-                      type="url"
-                      value={book.customBrandUrl || ''}
-                      onChange={(e) =>
-                        setBook((prev) => ({ ...prev, customBrandUrl: e.target.value }))
-                      }
-                      placeholder="https://yourwebsite.com"
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <ImageInputControl
-                      value={book.customBrandLogo || ''}
-                      onChange={(val) =>
-                        setBook((prev) => ({ ...prev, customBrandLogo: val }))
-                      }
-                      label="Brand Logo Image (PNG / SVG / JPG)"
-                      placeholder="Upload or paste logo URL..."
-                    />
-                  </div>
+              {showBranding && (
+                <div className="px-3.5 pb-3.5 pt-2.5 space-y-2.5 border-t border-slate-200/60">
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Show your logo, brand name, and website link in the reader and exported files.
+                  </p>
+
+                  {getLicenseInfo().tier === 'pro' ? (
+                    <div className="space-y-2">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                          Brand name
+                        </label>
+                        <input
+                          type="text"
+                          value={book.customBrandName || ''}
+                          onChange={(e) =>
+                            setBook((prev) => ({ ...prev, customBrandName: e.target.value }))
+                          }
+                          placeholder="e.g. Acme Studio"
+                          className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                          Website link
+                        </label>
+                        <input
+                          type="url"
+                          value={book.customBrandUrl || ''}
+                          onChange={(e) =>
+                            setBook((prev) => ({ ...prev, customBrandUrl: e.target.value }))
+                          }
+                          placeholder="https://yourwebsite.com"
+                          className="w-full px-3 py-2 bg-white border border-transparent rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <ImageInputControl
+                        value={book.customBrandLogo || ''}
+                        onChange={(val) =>
+                          setBook((prev) => ({ ...prev, customBrandLogo: val }))
+                        }
+                        label="Brand logo"
+                        placeholder="Upload or paste logo URL"
+                      />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenLicenseModal && onOpenLicenseModal()}
+                      className="w-full py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Crown className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Unlock with Pro</span>
+                    </button>
+                  )}
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onOpenLicenseModal && onOpenLicenseModal()}
-                  className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-amber-500 to-emerald-600 hover:from-amber-400 hover:to-emerald-500 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer transition-all"
-                >
-                  <Crown className="w-3.5 h-3.5" />
-                  <span>Unlock Custom Branding (Pro Lifetime)</span>
-                </button>
               )}
             </div>
 
-            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-              Luxury Cover Themes
-            </span>
-            <div className="grid grid-cols-1 gap-2.5">
-              {Object.keys(COVER_THEMES).map((themeKey) => {
-                const t = COVER_THEMES[themeKey];
-                const isSelected = book.themeId === t.id;
+            {/* Cover Themes ListTiles */}
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-slate-700 block px-0.5">
+                Cover themes
+              </span>
+              <div className="rounded-2xl bg-slate-50/70 divide-y divide-slate-200/60 overflow-hidden">
+                {Object.keys(COVER_THEMES).map((themeKey) => {
+                  const t = COVER_THEMES[themeKey];
+                  const isSelected = book.themeId === t.id;
 
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setBook((prev) => ({ ...prev, themeId: t.id }))}
-                    className={`p-3 rounded-xl border flex items-center justify-between text-left transition-all cursor-pointer ${
-                      isSelected
-                        ? 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-400 shadow-xs'
-                        : 'border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className="w-9 h-9 rounded-lg border shadow-xs flex items-center justify-center font-bold text-xs"
-                        style={{
-                          background: t.bgGradient,
-                          borderColor: t.borderColor,
-                          color: t.textColor,
-                        }}
-                      >
-                        Aa
-                      </div>
-                      <div>
-                        <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                          <span>{t.name}</span>
-                          {isSelected && (
-                            <span className="w-2 h-2 rounded-full bg-emerald-600" />
-                          )}
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setBook((prev) => ({ ...prev, themeId: t.id }))}
+                      className={`w-full px-3 py-2.5 flex items-center justify-between text-left transition-colors cursor-pointer min-h-[54px] ${
+                        isSelected ? 'bg-emerald-50/90' : 'hover:bg-slate-100/70'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className="w-9 h-9 rounded-xl border flex items-center justify-center font-bold text-xs shrink-0"
+                          style={{
+                            background: t.bgGradient,
+                            borderColor: t.borderColor,
+                            color: t.textColor,
+                          }}
+                        >
+                          Aa
                         </div>
-                        <span className="text-[10px] text-slate-500">{t.category}</span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 truncate">
+                            {t.name}
+                          </div>
+                          <span className="text-[11px] text-slate-500">{t.category}</span>
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <div
-                        className="w-3.5 h-3.5 rounded-full border border-black/20"
-                        style={{ backgroundColor: t.accentColor }}
-                        title="Accent Color"
-                      />
-                    </div>
-                  </button>
-                );
-              })}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div
+                          className="w-3.5 h-3.5 rounded-full border border-black/15"
+                          style={{ backgroundColor: t.accentColor }}
+                          title="Accent color"
+                        />
+                        {isSelected && <Check className="w-4 h-4 text-emerald-600" />}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}
 
         {/* ========================================================
-            TAB 4: EXPORT (ONLY 2 OPTIONS: 1. HTML, 2. PDF)
+            TAB 4: EXPORT (HTML & PDF)
            ======================================================== */}
         {activeTab === 'export' && (
-          <div className="space-y-4 text-xs">
+          <div className="space-y-3 text-xs">
             {/* Option 1: HTML Export Card */}
-            <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/70 space-y-2.5 shadow-xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 font-bold text-sm text-emerald-800">
+            <div className="p-4 rounded-2xl bg-slate-50/90 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
                   <FileCode className="w-4 h-4" />
-                  <span>1. Export HTML</span>
                 </div>
-                <span className="px-2 py-0.5 rounded text-[9px] font-extrabold bg-emerald-600 text-white uppercase">
-                  3D FLIPBOOK
-                </span>
+                <div>
+                  <h3 className="font-semibold text-sm text-slate-900">Export HTML</h3>
+                  <p className="text-[11px] text-slate-500">Interactive 3D flipbook file</p>
+                </div>
               </div>
-              <p className="text-slate-700 leading-relaxed text-[11px]">
-                Downloads your interactive 3D flipbook with realistic page-turning physics, desktop & mobile support, and sound effects in a single <code className="font-bold">.html</code> file.
+              <p className="text-slate-600 leading-relaxed text-[11px]">
+                Downloads a single offline-ready <span className="font-semibold text-slate-800">.html</span> file with page-turning physics, links, and sound.
               </p>
               <button
                 type="button"
                 onClick={onExportHtml}
-                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-md shadow-emerald-700/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Download className="w-4 h-4" />
-                <span>Download Standalone .HTML</span>
+                <span>Download HTML</span>
               </button>
             </div>
 
             {/* Option 2: PDF Export Card */}
-            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5 shadow-xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
-                  <FileText className="w-4 h-4 text-emerald-600" />
-                  <span>2. Export PDF</span>
+            <div className="p-4 rounded-2xl bg-slate-50/90 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-white text-slate-700 flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4" />
                 </div>
-                <span className="px-2 py-0.5 rounded text-[9px] font-extrabold bg-slate-200 text-slate-800 uppercase">
-                  ALL {book.pages.length} PAGES
-                </span>
+                <div>
+                  <h3 className="font-semibold text-sm text-slate-900">Export PDF</h3>
+                  <p className="text-[11px] text-slate-500 tabular-nums">
+                    All {book.pages.length} pages
+                  </p>
+                </div>
               </div>
               <p className="text-slate-600 leading-relaxed text-[11px]">
-                Compiles all {book.pages.length} pages of your book into a Native Vector Digital <code className="font-bold">.pdf</code> with selectable text, clickable links, and vector shapes.
+                Saves a crisp vector <span className="font-semibold text-slate-800">.pdf</span> with selectable text and clickable links.
               </p>
               <button
                 type="button"
@@ -1240,17 +1402,17 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                     setPdfProgressText('');
                   }
                 }}
-                className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isGeneratingPdf ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
-                    <span>Generating PDF ({pdfProgressText})</span>
+                    <span>Generating ({pdfProgressText})</span>
                   </>
                 ) : (
                   <>
                     <FileText className="w-4 h-4 text-emerald-400" />
-                    <span>Download Complete Book .PDF</span>
+                    <span>Download PDF</span>
                   </>
                 )}
               </button>

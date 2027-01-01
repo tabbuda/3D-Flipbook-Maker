@@ -100,7 +100,7 @@ export const DedicatedReaderView: React.FC<DedicatedReaderViewProps> = ({
             setIsPlayingAuto(false);
             return prev;
           }
-          if (soundEnabled) playFlipSound('paper');
+          if (soundEnabled) playFlipSound('paper', 'forward');
           return Math.min(totalPages - 1, prev + 2);
         });
       }, autoPlayInterval);
@@ -138,7 +138,7 @@ export const DedicatedReaderView: React.FC<DedicatedReaderViewProps> = ({
       const step = isMobile || activePageIndex === 0 ? 1 : 2;
       const nextIdx = Math.min(totalPages - 1, activePageIndex + step);
       setActivePageIndex(nextIdx);
-      if (soundEnabled) playFlipSound('paper');
+      if (soundEnabled) playFlipSound('paper', 'forward');
     }
   };
 
@@ -148,14 +148,14 @@ export const DedicatedReaderView: React.FC<DedicatedReaderViewProps> = ({
       const step = isMobile || activePageIndex === 1 ? 1 : 2;
       const prevIdx = Math.max(0, activePageIndex - step);
       setActivePageIndex(prevIdx);
-      if (soundEnabled) playFlipSound('paper');
+      if (soundEnabled) playFlipSound('paper', 'backward');
     }
   };
 
   const handleJumpToPage = (index: number) => {
     const safeIdx = Math.max(0, Math.min(totalPages - 1, index));
     setActivePageIndex(safeIdx);
-    if (soundEnabled) playFlipSound('paper');
+    if (soundEnabled) playFlipSound('paper', safeIdx >= activePageIndex ? 'forward' : 'backward');
   };
 
   const toggleFullscreen = () => {

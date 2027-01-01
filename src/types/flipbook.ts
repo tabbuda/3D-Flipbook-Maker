@@ -1,4 +1,23 @@
 export type CoverThemeId =
+  | 'obsidian-gold'
+  | 'couture-taupe'
+  | 'spatial-navy'
+  | 'bistro-obsidian'
+  | 'haven-slate'
+  | 'enchanted-plum'
+  | 'wild-graphite'
+  | 'vertex-indigo'
+  | 'chronicle-sepia'
+  | 'nordic-sand'
+  | 'metropolis-steel'
+  | 'toscana-terracotta'
+  | 'amalfi-turquoise'
+  | 'nexus-cyber'
+  | 'veridian-emerald'
+  | 'balbianello-gold'
+  | 'philharmonic-brass'
+  | 'cyberblade-violet'
+  | 'apex-crimson'
   | 'emerald-gold'
   | 'vintage-leather'
   | 'midnight-sapphire'
@@ -24,7 +43,8 @@ export type CoverThemeId =
   | 'presentation-pitch'
   | 'deck-pitch'
   | 'invitation-luxury'
-  | 'booklet-theatre';
+  | 'booklet-theatre'
+  | 'ultra-blush';
 
 export interface CoverTheme {
   id: CoverThemeId;
@@ -37,6 +57,7 @@ export interface CoverTheme {
   spineColor: string;
   pageBg: string;
   pageTextColor: string;
+  darkPageBg?: string;
   texture: string;
   previewBg: string;
   coverStyle?:
@@ -73,13 +94,16 @@ export type PageTemplateType =
   | 'key-points-grid'
   | 'author-bio'
   | 'cover-back'
-  | 'blank';
+  | 'blank'
+  | 'editorial-minimal'
+  | 'ultra-magazine';
 
 export interface BulletItem {
   id: string;
   icon?: string;
   title: string;
   description: string;
+  targetPage?: number;
 }
 
 export interface GridCardItem {
@@ -253,6 +277,7 @@ export interface PageBlock {
   publisherName?: string;
   buttonLabel?: string;
   buttonLink?: string;
+  buttonTargetPage?: number;
   dividerStyle?: 'gold-line' | 'stars' | 'dots' | 'flourish' | 'cyber-line' | 'floral-vine' | 'speed-dash';
 }
 
@@ -296,6 +321,107 @@ export interface PageContent {
   coverStyle?: string;
   aspectRatio?: number;
   orientation?: 'portrait' | 'landscape' | 'square';
+  // Clean Modern Editorial / Full-Bleed Visual & Action Support
+  fullBleedMode?: 'plate' | 'shop';
+  editorialDark?: boolean;
+  editorialActions?: EditorialAction[];
+  editorialLinks?: EditorialLinkItem[];
+  editorialSpecs?: { label: string; value: string }[];
+  ultra?: UltraPageData;
+}
+
+export type UltraLayoutType =
+  | 'cover-front'
+  | 'cover-back'
+  | 'contents-grid'
+  | 'teal-frame'
+  | 'portrait-intro'
+  | 'headline-deck-2col'
+  | 'full-photo'
+  | 'photo-top-headline'
+  | 'quote-2col-subheads'
+  | 'split-top-headline'
+  | 'article-photo-quote'
+  | 'world-travel'
+  | 'products-grid'
+  | 'stacked-photos'
+  | 'bar-headline-col'
+  | 'magenta-splash'
+  | 'circle-feature'
+  | 'dotted-quote-circle'
+  | 'photo-mosaic'
+  | 'wide-photo-headline'
+  | 'framed-full-photo'
+  | 'quote-headline-photo-2col'
+  | 'centered-circle-quote-2col';
+
+export interface UltraCardItem {
+  id: string;
+  imageUrl?: string;
+  title: string;
+  pageRef?: string;
+  targetPage?: number;
+  description?: string;
+  retailer?: string;
+  webLink?: string;
+  price?: string;
+}
+
+export interface UltraPageData {
+  layout: UltraLayoutType;
+  bgColor?: string;
+  accentColor?: string;
+  textColor?: string;
+  brandName?: string;
+  edition?: string;
+  runningLeft?: string;
+  runningRightTitle?: string;
+  runningRightSub?: string;
+  kicker?: string;
+  kickerSub?: string;
+  headline?: string;
+  headlineLines?: string[];
+  subHeadline?: string;
+  leadDeck?: string;
+  teasers?: string[];
+  bodyCol1?: string;
+  bodyCol1After?: string;
+  bodyCol2?: string;
+  bodyCol2After?: string;
+  subhead1?: string;
+  subhead2?: string;
+  quoteText?: string;
+  quoteAuthor?: string;
+  imageUrl?: string;
+  imageUrl2?: string;
+  imagePosition?: 'left' | 'right' | 'center' | 'top' | 'bottom';
+  showArrow?: boolean;
+  showTopBar?: boolean;
+  cards?: UltraCardItem[];
+  mosaicImages?: string[];
+  folioNumber?: string;
+}
+
+export interface EditorialAction {
+  id: string;
+  label: string;
+  kind: 'link' | 'download' | 'cart' | 'page';
+  href?: string;
+  targetPage?: number;
+  price?: string;
+  sku?: string;
+  itemTitle?: string;
+  downloadFileName?: string;
+  downloadContent?: string;
+  variant?: 'primary' | 'secondary' | 'text';
+}
+
+export interface EditorialLinkItem {
+  id: string;
+  label: string;
+  meta?: string;
+  href?: string;
+  targetPage?: number;
 }
 
 export interface BookProject {
@@ -374,7 +500,7 @@ export interface TemplatePreset {
 }
 
 export type StageBackdrop = 'studio' | 'dark' | 'wood' | 'marble' | 'linen';
-export type AppNavView = 'home' | 'templates' | 'studio' | 'bookshelf' | 'pricing' | 'reader' | 'share';
+export type AppNavView = 'home' | 'templates' | 'brochure' | 'studio' | 'bookshelf' | 'pricing' | 'reader' | 'share';
 
 export interface SavedBookRecord {
   id: string;

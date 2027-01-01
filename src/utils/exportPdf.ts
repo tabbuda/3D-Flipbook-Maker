@@ -133,75 +133,384 @@ function setPdfOpacity(pdf: jsPDF, fillAlpha: number, strokeAlpha = fillAlpha) {
 }
 
 /**
- * Extracts color stops from a CSS linear/radial gradient string
+ * Splits a CSS string on top-level commas (ignoring commas inside parentheses)
  */
-function extractGradientColors(gradientCss: string): RgbaColor[] {
-  if (!gradientCss || !gradientCss.includes('gradient')) return [];
-  const colorRegex =
-    /(#[0-9a-fA-F]{3,8}|rgba?\([^)]+\)|hsla?\([^)]+\)|oklch\([^)]+\)|color\([^)]+\))/g;
-  const matches = gradientCss.match(colorRegex) || [];
-  const stops: RgbaColor[] = [];
-  for (const m of matches) {
-    const c = parseCssColor(m);
-    stops.push(c);
+function splitTopLevelCommas(input: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      parts.push(input.slice(start, i).trim());
+      start = i + 1;
+    }
   }
-  return stops;
+  const tail = input.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
 }
 
 /**
- * Draws a smooth vector gradient inside a rectangle using thin vector bands
+ * Extracts individual gradient(...) / url(...) layers from a CSS background-image string
  */
-function drawVectorGradientRect(
+function splitGradientLayers(bgImage: string): string[] {
+  const layers: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < bgImage.length; i++) {
+    const ch = bgImage[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      const part = bgImage.slice(start, i).trim();
+      if (part && part !== 'none') layers.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = bgImage.slice(start).trim();
+  if (tail && tail !== 'none') layers.push(tail);
+  return layers;
+}
+
+interface ParsedColorStop {
+  color: RgbaColor;
+  position: number | null; // 0..1 when percentage or px normalized
+  isPx?: boolean;
+  pxValue?: number;
+}
+
+/**
+ * Parses a single CSS gradient color stop like "rgba(10,10,11,0.92) 48%" or "transparent 100%"
+ */
+function parseGradientStopToken(
+  token: string,
+  axisLength: number,
+  pxScale = 1
+): ParsedColorStop | null {
+  const trimmed = token.trim();
+  if (!trimmed) return null;
+
+  // Extract trailing position (percentage or px) outside parentheses
+  let depth = 0;
+  let posSplitIdx = -1;
+  for (let i = trimmed.length - 1; i >= 0; i--) {
+    const ch = trimmed[i];
+    if (ch === ')') depth++;
+    else if (ch === '(') depth = Math.max(0, depth - 1);
+    else if (ch === ' ' && depth === 0) {
+      const maybePos = trimmed.slice(i + 1).trim();
+      if (/^-?[\d.]+(%|px)$/i.test(maybePos)) {
+        posSplitIdx = i;
+        break;
+      }
+    }
+  }
+
+  let colorStr = trimmed;
+  let position: number | null = null;
+  let isPx = false;
+  let pxValue = 0;
+
+  if (posSplitIdx > 0) {
+    colorStr = trimmed.slice(0, posSplitIdx).trim();
+    const posStr = trimmed.slice(posSplitIdx + 1).trim();
+    if (posStr.endsWith('%')) {
+      position = parseFloat(posStr) / 100;
+    } else if (posStr.toLowerCase().endsWith('px')) {
+      isPx = true;
+      pxValue = parseFloat(posStr);
+      position = axisLength > 0 ? (pxValue * pxScale) / axisLength : 0;
+    }
+  }
+
+  if (!colorStr) return null;
+  const color =
+    colorStr.toLowerCase() === 'transparent'
+      ? { r: 0, g: 0, b: 0, a: 0 }
+      : parseCssColor(colorStr);
+
+  return { color, position, isPx, pxValue };
+}
+
+/**
+ * Fills in missing stop offsets linearly between surrounding explicit offsets
+ */
+function normalizeGradientStops(stops: ParsedColorStop[]): Array<{ color: RgbaColor; offset: number }> {
+  if (stops.length === 0) return [];
+  if (stops.length === 1) {
+    return [{ color: stops[0].color, offset: 0 }, { color: stops[0].color, offset: 1 }];
+  }
+
+  const out: Array<{ color: RgbaColor; offset: number | null }> = stops.map((s) => ({
+    color: s.color,
+    offset: s.position,
+  }));
+
+  if (out[0].offset === null) out[0].offset = 0;
+  if (out[out.length - 1].offset === null) out[out.length - 1].offset = 1;
+
+  // Monotonically fill gaps
+  let i = 0;
+  while (i < out.length) {
+    if (out[i].offset !== null) {
+      i++;
+      continue;
+    }
+    const prevIdx = i - 1;
+    let nextIdx = i + 1;
+    while (nextIdx < out.length && out[nextIdx].offset === null) nextIdx++;
+    const startVal = out[prevIdx].offset as number;
+    const endVal = out[nextIdx].offset as number;
+    const span = nextIdx - prevIdx;
+    for (let k = 1; k < span; k++) {
+      out[prevIdx + k].offset = startVal + ((endVal - startVal) * k) / span;
+    }
+    i = nextIdx;
+  }
+
+  return out.map((s) => ({
+    color: s.color,
+    offset: Math.min(1, Math.max(0, s.offset ?? 0)),
+  }));
+}
+
+/**
+ * Computes CSS linear-gradient endpoints for a given angle (CSS 0deg = to top, 90deg = to right)
+ */
+function getLinearGradientPoints(
+  angleDeg: number,
+  w: number,
+  h: number
+): { x0: number; y0: number; x1: number; y1: number; axisLen: number } {
+  const rad = (angleDeg * Math.PI) / 180;
+  const vx = Math.sin(rad);
+  const vy = -Math.cos(rad);
+  const axisLen = Math.abs(w * vx) + Math.abs(h * vy);
+  const half = axisLen / 2;
+  return {
+    x0: w / 2 - vx * half,
+    y0: h / 2 - vy * half,
+    x1: w / 2 + vx * half,
+    y1: h / 2 + vy * half,
+    axisLen: Math.max(1, axisLen),
+  };
+}
+
+/**
+ * Parses CSS linear-gradient direction keyword/angle into CSS degrees
+ */
+function parseLinearAngle(token: string): number | null {
+  const t = token.trim().toLowerCase();
+  const degMatch = t.match(/^(-?[\d.]+)deg$/);
+  if (degMatch) return parseFloat(degMatch[1]);
+  const radMatch = t.match(/^(-?[\d.]+)rad$/);
+  if (radMatch) return (parseFloat(radMatch[1]) * 180) / Math.PI;
+  const turnMatch = t.match(/^(-?[\d.]+)turn$/);
+  if (turnMatch) return parseFloat(turnMatch[1]) * 360;
+
+  if (t.startsWith('to ')) {
+    const dir = t.slice(3).trim();
+    const hasTop = dir.includes('top');
+    const hasBottom = dir.includes('bottom');
+    const hasLeft = dir.includes('left');
+    const hasRight = dir.includes('right');
+    if (hasTop && hasRight) return 45;
+    if (hasBottom && hasRight) return 135;
+    if (hasBottom && hasLeft) return 225;
+    if (hasTop && hasLeft) return 315;
+    if (hasTop) return 0;
+    if (hasRight) return 90;
+    if (hasBottom) return 180;
+    if (hasLeft) return 270;
+  }
+  return null;
+}
+
+/**
+ * Paints a single CSS gradient layer onto a 2D canvas context with zero banding seams
+ */
+function paintGradientLayerOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  layerCss: string,
+  w: number,
+  h: number,
+  pxScale = 1
+): boolean {
+  const fnMatch = layerCss.match(/^(repeating-linear-gradient|linear-gradient|repeating-radial-gradient|radial-gradient)\(([\s\S]+)\)$/i);
+  if (!fnMatch) return false;
+
+  const fnName = fnMatch[1].toLowerCase();
+  const isRepeating = fnName.startsWith('repeating-');
+  const isRadial = fnName.includes('radial-gradient');
+  const args = splitTopLevelCommas(fnMatch[2]);
+  if (args.length === 0) return false;
+
+  if (!isRadial) {
+    let angleDeg = 180; // CSS default: to bottom
+    let stopStartIdx = 0;
+    const maybeAngle = parseLinearAngle(args[0]);
+    if (maybeAngle !== null) {
+      angleDeg = maybeAngle;
+      stopStartIdx = 1;
+    }
+
+    const pts = getLinearGradientPoints(angleDeg, w, h);
+    const rawStops = args
+      .slice(stopStartIdx)
+      .map((t) => parseGradientStopToken(t, pts.axisLen, pxScale))
+      .filter((s): s is ParsedColorStop => s !== null);
+
+    if (rawStops.length === 0) return false;
+    const normStops = normalizeGradientStops(rawStops);
+
+    const grad = ctx.createLinearGradient(pts.x0, pts.y0, pts.x1, pts.y1);
+    if (isRepeating) {
+      const firstPos = normStops[0].offset;
+      const lastPos = normStops[normStops.length - 1].offset;
+      const period = lastPos - firstPos;
+      if (period > 0.001) {
+        const startRep = Math.floor(-firstPos / period);
+        const endRep = Math.ceil((1 - firstPos) / period);
+        const maxReps = 240;
+        let count = 0;
+        for (let rep = startRep; rep <= endRep && count < maxReps; rep++, count++) {
+          const base = rep * period;
+          for (const s of normStops) {
+            const off = base + s.offset;
+            if (off < -0.001 || off > 1.001) continue;
+            const clamped = Math.min(1, Math.max(0, off));
+            grad.addColorStop(clamped, `rgba(${s.color.r}, ${s.color.g}, ${s.color.b}, ${s.color.a})`);
+          }
+        }
+      } else {
+        for (const s of normStops) {
+          grad.addColorStop(s.offset, `rgba(${s.color.r}, ${s.color.g}, ${s.color.b}, ${s.color.a})`);
+        }
+      }
+    } else {
+      for (const s of normStops) {
+        grad.addColorStop(s.offset, `rgba(${s.color.r}, ${s.color.g}, ${s.color.b}, ${s.color.a})`);
+      }
+    }
+
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    return true;
+  } else {
+    // Radial gradient
+    let cx = w / 2;
+    let cy = h / 2;
+    let stopStartIdx = 0;
+    const firstLower = args[0].toLowerCase();
+    if (!/^(#|rgb|hsl|oklch|color|transparent)/i.test(firstLower)) {
+      const atIdx = firstLower.indexOf(' at ');
+      if (atIdx >= 0) {
+        const posParts = firstLower.slice(atIdx + 4).trim().split(/\s+/);
+        if (posParts[0]) {
+          cx = posParts[0].endsWith('%') ? (parseFloat(posParts[0]) / 100) * w : posParts[0] === 'left' ? 0 : posParts[0] === 'right' ? w : posParts[0] === 'center' ? w / 2 : (parseFloat(posParts[0]) || 0) * pxScale || cx;
+        }
+        if (posParts[1]) {
+          cy = posParts[1].endsWith('%') ? (parseFloat(posParts[1]) / 100) * h : posParts[1] === 'top' ? 0 : posParts[1] === 'bottom' ? h : posParts[1] === 'center' ? h / 2 : (parseFloat(posParts[1]) || 0) * pxScale || cy;
+        }
+      }
+      stopStartIdx = 1;
+    }
+
+    const r = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy));
+    const rawStops = args
+      .slice(stopStartIdx)
+      .map((t) => parseGradientStopToken(t, r, pxScale))
+      .filter((s): s is ParsedColorStop => s !== null);
+    if (rawStops.length === 0) return false;
+    const normStops = normalizeGradientStops(rawStops);
+
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(1, r));
+    for (const s of normStops) {
+      grad.addColorStop(s.offset, `rgba(${s.color.r}, ${s.color.g}, ${s.color.b}, ${s.color.a})`);
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    return true;
+  }
+}
+
+/**
+ * Renders any CSS background-image gradient stack (plus optional border-radius & base backgroundColor)
+ * onto a seamless high-DPI transparent PNG so PDFs have ZERO horizontal seam stripes and 100% accurate
+ * angles, directions (to top, to bottom, deg), stop positions, transparency, and radial gradients.
+ */
+function rasterizeCssGradientToPng(
+  bgImage: string,
+  widthPt: number,
+  heightPt: number,
+  borderRadiusPt = 0,
+  opacity = 1,
+  baseBgColor?: RgbaColor
+): string | null {
+  if (!bgImage || !bgImage.includes('gradient(') || widthPt <= 0 || heightPt <= 0) return null;
+  const scale = 2; // 2x supersampled for silky-smooth gradients with tiny file size
+  const cw = Math.max(2, Math.min(1200, Math.round(widthPt * scale)));
+  const ch = Math.max(2, Math.min(1680, Math.round(heightPt * scale)));
+  const actualScaleX = cw / widthPt;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  if (borderRadiusPt > 0.5) {
+    const r = Math.min(cw / 2, ch / 2, borderRadiusPt * actualScaleX);
+    ctx.beginPath();
+    ctx.roundRect(0, 0, cw, ch, r);
+    ctx.clip();
+  }
+
+  ctx.globalAlpha = Math.min(1, Math.max(0, opacity));
+
+  if (baseBgColor && baseBgColor.a > 0.01) {
+    ctx.fillStyle = `rgba(${baseBgColor.r}, ${baseBgColor.g}, ${baseBgColor.b}, ${baseBgColor.a})`;
+    ctx.fillRect(0, 0, cw, ch);
+  }
+
+  // Paint CSS background-image layers in reverse order (last layer is bottom-most in CSS)
+  const layers = splitGradientLayers(bgImage);
+  let painted = false;
+  for (let i = layers.length - 1; i >= 0; i--) {
+    if (paintGradientLayerOnCanvas(ctx, layers[i], cw, ch, actualScaleX)) {
+      painted = true;
+    }
+  }
+
+  if (!painted) return null;
+  return canvas.toDataURL('image/png');
+}
+
+/**
+ * Draws a seamless CSS gradient inside a PDF rectangle via high-DPI RGBA PNG (zero banding lines)
+ */
+function drawSmoothGradientRect(
   pdf: jsPDF,
   x: number,
   y: number,
   w: number,
   h: number,
-  stops: RgbaColor[],
-  baseBg: { r: number; g: number; b: number },
-  opacity = 1
+  gradientCss: string,
+  radiusPt = 0,
+  opacity = 1,
+  baseBgColor?: RgbaColor
 ) {
-  if (stops.length === 0 || w <= 0 || h <= 0) return;
-  if (stops.length === 1) {
-    const c = stops[0];
-    const alpha = c.a * opacity;
-    if (alpha <= 0.01) return;
-    setPdfOpacity(pdf, alpha);
-    pdf.setFillColor(c.r, c.g, c.b);
-    pdf.rect(x, y, w, h, 'F');
-    setPdfOpacity(pdf, 1, 1);
-    return;
+  if (!gradientCss || w <= 0 || h <= 0) return;
+  const png = rasterizeCssGradientToPng(gradientCss, w, h, radiusPt, opacity, baseBgColor);
+  if (!png) return;
+  try {
+    pdf.addImage(png, 'PNG', x, y, w, h, undefined, 'FAST');
+  } catch {
+    // ignore gradient error
   }
-
-  const steps = Math.min(40, Math.max(16, Math.round(h / 12)));
-  const sliceH = h / steps;
-
-  for (let i = 0; i < steps; i++) {
-    const t = i / Math.max(1, steps - 1);
-    const scaled = t * (stops.length - 1);
-    const idx = Math.min(stops.length - 2, Math.floor(scaled));
-    const localT = scaled - idx;
-    const c1 = stops[idx];
-    const c2 = stops[idx + 1];
-
-    const r = Math.round(c1.r + (c2.r - c1.r) * localT);
-    const g = Math.round(c1.g + (c2.g - c1.g) * localT);
-    const b = Math.round(c1.b + (c2.b - c1.b) * localT);
-    const a = (c1.a + (c2.a - c1.a) * localT) * opacity;
-
-    if (a <= 0.01) continue;
-    if (a < 0.98) {
-      setPdfOpacity(pdf, a);
-      pdf.setFillColor(r, g, b);
-    } else {
-      const blended = blendOntoBg({ r, g, b, a: 1 }, baseBg, 1);
-      setPdfOpacity(pdf, 1);
-      pdf.setFillColor(blended.r, blended.g, blended.b);
-    }
-    // Slight overlap (+0.35pt) prevents hairline seams between gradient bands
-    pdf.rect(x, y + i * sliceH, w, sliceH + (i < steps - 1 ? 0.35 : 0), 'F');
-  }
-  setPdfOpacity(pdf, 1, 1);
 }
 
 /**
@@ -497,10 +806,7 @@ async function compileDomPageToVectorPdf(
   pdf.rect(0, 0, pdfPageWidth, pdfPageHeight, 'F');
 
   if (isCover && theme.bgGradient) {
-    const coverStops = extractGradientColors(theme.bgGradient);
-    if (coverStops.length > 0) {
-      drawVectorGradientRect(pdf, 0, 0, pdfPageWidth, pdfPageHeight, coverStops, baseBg, 1);
-    }
+    drawSmoothGradientRect(pdf, 0, 0, pdfPageWidth, pdfPageHeight, theme.bgGradient, 0, 1);
   }
 
   // 2. Walk all visible HTMLElements in paint order for vector boxes, borders, barcodes, images & SVGs
@@ -622,8 +928,16 @@ async function compileDomPageToVectorPdf(
     const borderRadiusPx = parseFloat(style.borderTopLeftRadius || '0') || 0;
     const radiusPt = Math.min(w / 2, h / 2, borderRadiusPx * scaleX);
 
-    // Special case: procedural barcode repeating-linear-gradient on Back Cover
-    if (bgImage.includes('repeating-linear-gradient')) {
+    // Special case: true horizontal black-and-white barcode on Back Cover (NOT spine cords or carbon textures!)
+    const isHorizontalBarcode =
+      bgImage.includes('repeating-linear-gradient') &&
+      /to\s+right/i.test(bgImage) &&
+      w > h &&
+      h <= 40 &&
+      /(#000|#111|rgb\(0,\s*0,\s*0\)|rgb\(17,\s*17,\s*17\))/i.test(bgImage) &&
+      /(#fff|rgb\(255,\s*255,\s*255\)|transparent)/i.test(bgImage);
+
+    if (isHorizontalBarcode) {
       pdf.setFillColor(0, 0, 0);
       let bx = x;
       const pattern = [1.8, 1.5, 0.9, 1.8, 2.6, 1.4, 0.9, 2.2];
@@ -635,10 +949,17 @@ async function compileDomPageToVectorPdf(
         pIdx += 2;
       }
     } else if (bgImage.includes('gradient(')) {
-      const gradStops = extractGradientColors(bgImage);
-      if (gradStops.length > 0) {
-        drawVectorGradientRect(pdf, x, y, w, h, gradStops, baseBg, effOpacity);
-      }
+      drawSmoothGradientRect(
+        pdf,
+        x,
+        y,
+        w,
+        h,
+        bgImage,
+        radiusPt,
+        effOpacity,
+        bgColor.a > 0.01 ? bgColor : undefined
+      );
     } else if (bgColor.a * effOpacity > 0.01) {
       const finalAlpha = Math.min(1, Math.max(0, bgColor.a * effOpacity));
       setPdfOpacity(pdf, finalAlpha);
@@ -738,8 +1059,14 @@ async function compileDomPageToVectorPdf(
     }
   }
 
-  // 3. Draw Subtle Interior Page Architectural Vector Circle Ornament (Left page = Top, Right page = Bottom-Right)
-  if (!isCover) {
+  // 3. Draw Subtle Interior Page Architectural Vector Circle Ornament (only on pages where Preview renders it)
+  const isCleanEditorialPage =
+    page.template === 'editorial-minimal' ||
+    page.template === 'ultra-magazine' ||
+    Boolean(page.ultra) ||
+    page.fullBleedMode === 'plate' ||
+    page.fullBleedMode === 'shop';
+  if (!isCover && !isCleanEditorialPage) {
     const isLeftPage = pageNumber % 2 === 0;
     const isDarkPageBg = /^#(0|1|2)/i.test((theme.pageBg || '').trim());
     setPdfOpacity(pdf, 1, isDarkPageBg ? 0.22 : 0.25);

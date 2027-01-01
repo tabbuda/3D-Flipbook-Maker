@@ -10,6 +10,7 @@ import {
   FileText,
   Crown,
   Tag,
+  Columns3,
 } from 'lucide-react';
 import { getLicenseInfo, onLicenseChange } from '../utils/licenseManager';
 
@@ -43,64 +44,61 @@ export const Header: React.FC<HeaderProps> = ({
   const navItems: { id: AppNavView; label: string }[] = [
     { id: 'home', label: 'Home' },
     { id: 'templates', label: 'Templates' },
+    { id: 'brochure', label: 'Brochure' },
     { id: 'studio', label: 'Studio' },
     { id: 'bookshelf', label: libraryCount > 0 ? `Books (${libraryCount})` : 'Books' },
     { id: 'pricing', label: 'Pricing' },
   ];
 
   return (
-    <header className="relative border-b border-slate-200/80 bg-white/95 backdrop-blur-md shrink-0 z-[2000] select-none text-slate-900">
-      <div className="h-14 sm:h-15 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+    <header className="relative border-b border-slate-200/70 bg-white/90 backdrop-blur-md shrink-0 z-[2000] select-none text-slate-900">
+      <div className="h-14 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
         {/* Zone 1: Clean Brand Wordmark */}
         <button
           onClick={() => setActiveNavView('home')}
-          className="flex items-center gap-2.5 text-left cursor-pointer shrink-0 whitespace-nowrap group"
+          className="flex items-center gap-2.5 text-left cursor-pointer shrink-0 whitespace-nowrap group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-xl"
           title="FlipApp 3D Studio"
         >
           <div className="w-8 h-8 rounded-xl bg-slate-950 flex items-center justify-center text-emerald-400 transition-transform duration-150 group-hover:scale-105 shrink-0">
             <BookOpen className="w-4 h-4" />
           </div>
-          <span className="text-base font-extrabold text-slate-950 tracking-tight whitespace-nowrap">
+          <span className="text-[15px] font-bold text-slate-950 tracking-tight whitespace-nowrap">
             FlipApp 3D
           </span>
         </button>
 
-        {/* Zone 2: Minimal Single-Line Text Navigation (Desktop & Tablet) */}
-        <nav className="hidden md:flex items-center gap-1 lg:gap-2">
+        {/* Zone 2: Minimal Single-Line Navigation (Desktop & Tablet) */}
+        <nav className="hidden md:flex items-center gap-6 lg:gap-7 h-full">
           {navItems.map((item) => {
             const isActive = activeNavView === item.id;
             return (
               <button
                 key={item.id}
                 onClick={() => setActiveNavView(item.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`relative h-full inline-flex items-center text-[13px] whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none ${
                   isActive
-                    ? 'bg-slate-100 text-slate-950'
-                    : 'text-slate-600 hover:text-slate-950 hover:bg-slate-50'
+                    ? 'font-semibold text-slate-950'
+                    : 'font-medium text-slate-500 hover:text-slate-900'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {isActive && (
+                  <span
+                    className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-emerald-600"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             );
           })}
         </nav>
 
-        {/* Zone 3: Focused Primary Actions */}
+        {/* Zone 3: One Focused Primary Action */}
         <div className="flex items-center gap-2 shrink-0">
-          {onOpenPdfModal && activeNavView !== 'studio' && (
-            <button
-              onClick={onOpenPdfModal}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            >
-              <FileText className="w-3.5 h-3.5 text-emerald-700" />
-              <span>Import PDF</span>
-            </button>
-          )}
-
           {activeNavView === 'studio' && onOpenShareModal ? (
             <button
               onClick={onOpenShareModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer min-h-[36px]"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export</span>
@@ -108,18 +106,29 @@ export const Header: React.FC<HeaderProps> = ({
           ) : isPro ? (
             <button
               onClick={onOpenLicenseModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 text-emerald-900 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer min-h-[36px]"
             >
               <Crown className="w-3.5 h-3.5 text-emerald-700" />
-              <span>Pro Active</span>
+              <span>Pro</span>
             </button>
           ) : (
-            <button
-              onClick={() => setActiveNavView('studio')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-950 hover:bg-emerald-900 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            >
-              <span>Open Studio</span>
-            </button>
+            <>
+              {onOpenPdfModal && (
+                <button
+                  onClick={onOpenPdfModal}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-slate-600 hover:text-slate-950 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Import PDF</span>
+                </button>
+              )}
+              <button
+                onClick={() => setActiveNavView('studio')}
+                className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 active:scale-[0.98] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer min-h-[36px]"
+              >
+                Open Studio
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -141,6 +150,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   const tabs: { id: AppNavView; label: string; Icon: React.FC<{ className?: string }> }[] = [
     { id: 'home', label: 'Home', Icon: Home },
     { id: 'templates', label: 'Templates', Icon: LayoutGrid },
+    { id: 'brochure', label: 'Brochure', Icon: Columns3 },
     { id: 'studio', label: 'Studio', Icon: Layers },
     { id: 'bookshelf', label: 'Books', Icon: BookMarked },
     { id: 'pricing', label: 'Pricing', Icon: Tag },
@@ -149,7 +159,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-[2010] bg-white/95 backdrop-blur-md border-t border-slate-200/80 grid grid-cols-5 h-16 px-1 select-none"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-[2010] bg-white/95 backdrop-blur-md border-t border-slate-200/70 grid grid-cols-6 h-16 px-0.5 select-none"
     >
       {tabs.map(({ id, label, Icon }) => {
         const isActive = activeNavView === id;
@@ -157,18 +167,18 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           <button
             key={id}
             onClick={() => setActiveNavView(id)}
-            className="flex flex-col items-center justify-center gap-1 cursor-pointer min-h-[44px]"
+            className="flex flex-col items-center justify-center gap-1 cursor-pointer min-h-[44px] active:scale-95 transition-transform"
           >
             <div
-              className={`px-3.5 py-1 rounded-full transition-colors ${
-                isActive ? 'bg-emerald-100 text-emerald-800' : 'text-slate-500'
+              className={`px-4 py-1 rounded-full transition-colors ${
+                isActive ? 'bg-emerald-100/90 text-emerald-700' : 'text-slate-500'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-[18px] h-[18px]" />
             </div>
             <span
-              className={`text-[10px] leading-none tracking-tight ${
-                isActive ? 'font-bold text-slate-950' : 'font-medium text-slate-500'
+              className={`text-[10.5px] leading-none tracking-tight ${
+                isActive ? 'font-semibold text-slate-950' : 'font-medium text-slate-500'
               }`}
             >
               {label}
